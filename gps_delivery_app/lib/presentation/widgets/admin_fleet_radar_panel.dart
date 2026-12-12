@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../core/gps/next_gen_logistics_suite_engine.dart';
+import '../../core/gps/smart_operations_suite_engine.dart';
 import '../../core/integrations/cloud_account_session.dart';
 import '../../core/integrations/cloud_session_lease.dart';
 import '../../core/theme/ghst_theme_tokens.dart';
@@ -11,6 +13,8 @@ import '../../data/models/app_state_records.dart';
 import '../../domain/entities/geo_point.dart';
 import '../../domain/entities/vehicle_class.dart';
 import '../screens/cloud_order_details_screen.dart';
+import 'admin_next_gen_panels.dart';
+import 'admin_smart_ops_panels.dart';
 import 'cloud_order_labels.dart';
 import 'cloud_session_boundary.dart';
 import 'ghst_button_icon.dart';
@@ -53,10 +57,13 @@ class _AdminFleetRadarPanelState extends State<AdminFleetRadarPanel> {
   bool _loading = false;
   bool _exporting = false;
   String? _error;
+  List<DriverSosAlert> _sosAlerts = const [];
+  List<CommunityHazardPin> _hazardPins = const [];
 
   @override
   void initState() {
     super.initState();
+    unawaited(_loadOpsSignals());
     if (widget.initialOrders != null) {
       _orders = widget.initialOrders!;
       _gpsByOrderId = Map<String, Map<String, dynamic>>.from(
@@ -89,7 +96,41 @@ class _AdminFleetRadarPanelState extends State<AdminFleetRadarPanel> {
     return GeoPoint(latitude: lat, longitude: lng);
   }
 
+  Future<void> _loadOpsSignals() async {
+    try {
+      final sos = await DriverSosStore.loadAlerts();
+      final pins = await CommunityHazardStore.loadActive();
+      if (!mounted) return;
+      setState(() {
+        _sosAlerts = sos;
+        _hazardPins = pins;
+      });
+    } catch (_) {}
+  }
+
+  void _openTripReplay(
+    Map<String, dynamic> order, {
+    GeoPoint? driverPt,
+  }) {
+    final details = order['details'] as Map? ?? const {};
+    final pickup = _parsePoint(details['pickup_lat'], details['pickup_lng']) ??
+        const GeoPoint(latitude: 10.7769, longitude: 106.7009);
+    final dropoff =
+        _parsePoint(details['dropoff_lat'], details['dropoff_lng']) ??
+        const GeoPoint(latitude: 10.8012, longitude: 106.7145);
+    showDialog<void>(
+      context: context,
+      builder: (_) => AdminTripReplayDialog(
+        trackingCode: '${order['tracking_code'] ?? order['id'] ?? ''}',
+        pickup: pickup,
+        dropoff: dropoff,
+        currentDriver: driverPt,
+      ),
+    );
+  }
+
   Future<void> _load() async {
+    unawaited(_loadOpsSignals());
     if (!mounted || !widget.lease.valid) return;
     setState(() {
       _loading = true;
@@ -457,9 +498,26 @@ class _AdminFleetRadarPanelState extends State<AdminFleetRadarPanel> {
             ? fleetDrivers.first.location
             : const GeoPoint(latitude: 10.7769, longitude: 106.7009));
 
+    final antiFraudAlerts = AntiFraudDetector.scan(
+      orders: _orders,
+      gpsByOrderId: _gpsByOrderId,
+    );
+
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
       children: [
+        AdminSosAndHazardsBanner(
+          sosAlerts: _sosAlerts,
+          hazards: _hazardPins,
+          onUpdateSosStatus: (alertId, status) async {
+            final next = await DriverSosStore.updateStatus(alertId, status);
+            if (mounted) setState(() => _sosAlerts = next);
+          },
+          onDismissHazard: (pinId) async {
+            final next = await CommunityHazardStore.dismissPin(pinId);
+            if (mounted) setState(() => _hazardPins = next);
+          },
+        ),
         GhstLuminousCard(
           padding: const EdgeInsets.all(14),
           borderRadius: 16,
@@ -515,6 +573,19 @@ class _AdminFleetRadarPanelState extends State<AdminFleetRadarPanel> {
                     icon: const GhstButtonIcon(Icons.download_outlined),
                     label: const Text('Xuất CSV'),
                   ),
+                  if (selected != null)
+                    FilledButton.tonalIcon(
+                      key: const ValueKey('admin-open-trip-replay-btn'),
+                      onPressed: () => _openTripReplay(
+                        selected,
+                        driverPt: selDriverPt,
+                      ),
+                      icon: const GhstButtonIcon.glyph(
+                        GhstActionKind.play,
+                        size: 16,
+                      ),
+                      label: const Text('Phát lại hành trình GPS'),
+                    ),
                 ],
               ),
               const SizedBox(height: 10),
@@ -772,12 +843,33 @@ class _AdminFleetRadarPanelState extends State<AdminFleetRadarPanel> {
                       const SizedBox(height: 8),
                       Align(
                         alignment: Alignment.centerRight,
-                        child: OutlinedButton.icon(
-                          onPressed: () => _openDetails(order),
-                          icon: const GhstButtonIcon(
-                            Icons.receipt_long_outlined,
-                          ),
-                          label: const Text('Chi tiết'),
+                        child: Wrap(
+                          spacing: 8,
+                          children: [
+                            OutlinedButton.icon(
+                              onPressed: () => _openTripReplay(
+                                order,
+                                driverPt: _gpsByOrderId[id] == null
+                                    ? null
+                                    : _parsePoint(
+                                        _gpsByOrderId[id]!['latitude'],
+                                        _gpsByOrderId[id]!['longitude'],
+                                      ),
+                              ),
+                              icon: const GhstButtonIcon.glyph(
+                                GhstActionKind.play,
+                                size: 15,
+                              ),
+                              label: const Text('Tua GPS'),
+                            ),
+                            OutlinedButton.icon(
+                              onPressed: () => _openDetails(order),
+                              icon: const GhstButtonIcon(
+                                Icons.receipt_long_outlined,
+                              ),
+                              label: const Text('Chi tiết'),
+                            ),
+                          ],
                         ),
                       ),
                     ],
@@ -786,6 +878,29 @@ class _AdminFleetRadarPanelState extends State<AdminFleetRadarPanel> {
               },
             ),
           ],
+        const SizedBox(height: 12),
+        AdminAntiFraudMonitorCard(
+          alerts: antiFraudAlerts,
+          onOpenOrder: (orderId) {
+            for (final o in _orders) {
+              if ('${o['id'] ?? ''}' == orderId) {
+                _openDetails(o);
+                break;
+              }
+            }
+          },
+        ),
+        const SizedBox(height: 12),
+        AdminDriverReliabilityCard(
+          profiles: DriverReliabilityScorer.evaluateDrivers(
+            orders: _orders,
+            driverByOrderId: _driverByOrderId,
+          ),
+        ),
+        const SizedBox(height: 12),
+        AdminThreeWayReconciliationCard(
+          report: ThreeWayReconciliationEngine.audit(_orders),
+        ),
       ],
     );
   }

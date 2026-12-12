@@ -12,12 +12,14 @@ import '../../domain/entities/geo_point.dart';
 import '../../domain/entities/vehicle_class.dart';
 import '../screens/cloud_order_details_screen.dart';
 import '../screens/cloud_promo_events_screen.dart';
+import '../screens/ghst_promo_landing_screen.dart';
 import '../screens/public_order_tracking_screen.dart';
 import '../widgets/animated_3d_ui_icons.dart';
 import '../widgets/cloud_order_labels.dart';
 import '../widgets/cloud_session_boundary.dart';
 import '../widgets/delivery_utilities_widgets.dart';
 import '../widgets/ghst_button_icon.dart';
+import '../widgets/ghst_home_promo_showcase.dart';
 import '../widgets/motion_3d_effects.dart';
 import '../widgets/system_state_screens.dart';
 
@@ -472,7 +474,10 @@ class _GhstHomeScreenState extends State<GhstHomeScreen> {
         context,
         widget.session,
         initialTab: tab,
-        onOpenCatalog: widget.onCatalog,
+        onOpenCatalog: GhstFeatures.commerceEnabled ? widget.onCatalog : null,
+        onCreateShippingOrder: widget.session.canCreateShippingOrder
+            ? () => widget.onCreateOrder({})
+            : null,
       ),
     );
   }
@@ -489,7 +494,9 @@ class _GhstHomeScreenState extends State<GhstHomeScreen> {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             Text(
-              'Săn Voucher • Flash Sale • Vòng Xoay',
+              GhstFeatures.commerceEnabled
+                  ? 'Săn Voucher • Flash Sale • Vòng Xoay'
+                  : 'Giải trí & Săn Xu giảm 20% cước',
               style: TextStyle(
                 fontSize: 14,
                 color: tokens.ink,
@@ -552,15 +559,21 @@ class _GhstHomeScreenState extends State<GhstHomeScreen> {
             final width = (constraints.maxWidth - 10 * (cols - 1)) / cols;
             final items = <(String, String, Icon3dStyle, TonePair, int)>[
               (
-                'Điểm danh & Sale',
-                'Nhận Xu mỗi ngày',
+                GhstFeatures.commerceEnabled
+                    ? 'Điểm danh & Sale'
+                    : 'Điểm danh & Nhiệm vụ',
+                GhstFeatures.commerceEnabled
+                    ? 'Nhận Xu mỗi ngày'
+                    : 'Nhận Xu & Vé quay',
                 Icon3dStyle.voucherFlash,
                 tokens.rose,
                 0,
               ),
               (
                 'Vòng Xoay May Mắn',
-                'Săn Voucher 50K',
+                GhstFeatures.commerceEnabled
+                    ? 'Săn Voucher 50K'
+                    : 'Trúng Xu & Quà tặng',
                 Icon3dStyle.luckyWheel,
                 tokens.violet,
                 1,
@@ -573,8 +586,12 @@ class _GhstHomeScreenState extends State<GhstHomeScreen> {
                 2,
               ),
               (
-                'Kho Voucher',
-                'Đổi Xu & Mã giảm',
+                GhstFeatures.commerceEnabled
+                    ? 'Kho Voucher'
+                    : 'Kho Quà & Đổi Xu',
+                GhstFeatures.commerceEnabled
+                    ? 'Đổi Xu & Mã giảm'
+                    : 'Đổi Xu giảm 20% cước',
                 Icon3dStyle.voucherFlash,
                 tokens.emerald,
                 3,
@@ -1159,6 +1176,85 @@ class _GhstHomeScreenState extends State<GhstHomeScreen> {
             },
           ),
           const SizedBox(height: 10),
+          Builder(
+            builder: (context) {
+              final loyalty = resolveCustomerLoyaltyTier(
+                insights.deliveredOrders,
+              );
+              final tierTone = switch (loyalty.id) {
+                'diamond' => tokens.violet,
+                'gold' => tokens.amber,
+                'silver' => tokens.cyan,
+                _ => tokens.sapphire,
+              };
+              return Container(
+                key: const ValueKey('home-loyalty-tier-strip'),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 11,
+                  vertical: 9,
+                ),
+                decoration: BoxDecoration(
+                  color: tokens.cardSubtle,
+                  borderRadius: BorderRadius.circular(11),
+                  border: Border.all(color: tokens.border),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: tierTone.fill,
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(color: tierTone.border),
+                          ),
+                          child: Text(
+                            loyalty.label,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              color: tierTone.foreground,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          loyalty.nextTierLabel != null
+                              ? 'Còn ${loyalty.ordersToNextTier} đơn lên ${loyalty.nextTierLabel}'
+                              : 'Đã đạt hạng cao nhất',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: tokens.inkSecondary,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(999),
+                      child: LinearProgressIndicator(
+                        value: loyalty.progress,
+                        minHeight: 5,
+                        backgroundColor: tokens.border,
+                        color: tierTone.icon,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 10),
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -1280,6 +1376,53 @@ class _GhstHomeScreenState extends State<GhstHomeScreen> {
     ),
   );
 
+  void _openFareCompare() {
+    if (!widget.session.canCreateShippingOrder) return;
+    showDeliveryFareComparisonSheet(
+      context,
+      initialDistanceKm: 5,
+      initialWeightKg: 2,
+      selectedVehicle: VehicleClass.motorbike,
+      selectedServiceType: 'standard',
+      onSelect: (vehicle, tier) => widget.onCreateOrder({
+        'vehicle_type': vehicle.id,
+        'service_type': tier,
+        if (vehicle == VehicleClass.evScooter) 'prefer_ev': true,
+      }),
+    );
+  }
+
+  void _openPromoLanding() {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (routeContext) => GhstPromoLandingScreen(
+          onStartOrder: () {
+            Navigator.of(routeContext).pop();
+            if (widget.session.canCreateShippingOrder) {
+              widget.onCreateOrder({});
+            }
+          },
+          onTrackOrder: () {
+            Navigator.of(routeContext).pop();
+            Navigator.of(context).push<void>(
+              MaterialPageRoute(
+                builder: (_) => PublicOrderTrackingScreen(
+                  cloudService: widget.session.service,
+                ),
+              ),
+            );
+          },
+          onQuickOrder: (preset) {
+            Navigator.of(routeContext).pop();
+            if (widget.session.canCreateShippingOrder) {
+              widget.onCreateOrder(preset);
+            }
+          },
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (!_lease.valid) return const SizedBox.shrink();
@@ -1321,6 +1464,16 @@ class _GhstHomeScreenState extends State<GhstHomeScreen> {
                 final services = Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    GhstHomePromoShowcase(
+                      canCreateOrder: widget.session.canCreateShippingOrder,
+                      onCreateOrder: widget.onCreateOrder,
+                      onCompareFares: widget.session.canCreateShippingOrder
+                          ? _openFareCompare
+                          : null,
+                      onOpenLanding: _openPromoLanding,
+                      compact: true,
+                    ),
+                    const SizedBox(height: 12),
                     _services(tokens),
                     const SizedBox(height: 12),
                     _deliveryInsightsCard(tokens),
@@ -1328,9 +1481,12 @@ class _GhstHomeScreenState extends State<GhstHomeScreen> {
                       const SizedBox(height: 12),
                       _frequentRoutesCard(tokens, frequentRoutes),
                     ],
-                    if (GhstFeatures.commerceEnabled) ...[
+                    if (GhstFeatures.commerceEnabled ||
+                        GhstFeatures.promoHubEnabled) ...[
                       const SizedBox(height: 12),
                       _promoHub(tokens),
+                    ],
+                    if (GhstFeatures.commerceEnabled) ...[
                       const SizedBox(height: 12),
                       _discovery(tokens),
                     ],

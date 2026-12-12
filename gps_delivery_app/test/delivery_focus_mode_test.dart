@@ -12,13 +12,19 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'unified_user_interface_test.dart' show UnifiedUserFixture;
 
 /// The default build focuses on GPS delivery: commerce surfaces
-/// (food & shopping, merchant storefronts, cart, promo games) stay hidden.
+/// (food & shopping, merchant storefronts, cart) stay hidden while the
+/// Entertainment & Coin Rewards Hub remains available to earn shipping
+/// discounts.
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
-  test('commerce modules are disabled by default', () {
-    expect(GhstFeatures.commerceEnabled, isFalse);
-  });
+  test(
+    'commerce modules are disabled by default while promo hub stays active',
+    () {
+      expect(GhstFeatures.commerceEnabled, isFalse);
+      expect(GhstFeatures.promoHubEnabled, isTrue);
+    },
+  );
 
   Future<(UnifiedUserFixture, CloudAccountSession)> setup(
     WidgetTester tester,
@@ -52,8 +58,6 @@ void main() {
   void expectNoCommerce() {
     for (final text in [
       'Ăn uống & Mua sắm',
-      'Vòng Xoay May Mắn',
-      'Hộp Mù Bí Ẩn',
       'Cửa hàng của tôi',
       'Đơn của cửa hàng',
     ]) {
@@ -65,26 +69,33 @@ void main() {
   }
 
   for (final width in [360.0, 1440.0]) {
-    testWidgets('customer home shows delivery-only services at $width', (
-      tester,
-    ) async {
-      await setup(tester, width, {});
-      expect(find.byType(GhstHomeScreen), findsOneWidget);
-      expect(find.text('Bạn muốn giao hàng đến đâu?'), findsOneWidget);
-      expect(find.text('Dịch vụ Giao hàng định vị GPS'), findsOneWidget);
-      expect(find.text('Theo dõi đơn hàng'), findsOneWidget);
-      for (final service in ['Giao nhanh', 'Ghép đơn 2H', 'Xe tải nhẹ']) {
-        expect(find.text(service), findsOneWidget, reason: service);
-      }
-      if (width >= 860) {
-        expect(find.text('GIAO HÀNG ĐỊNH VỊ GPS'), findsOneWidget);
-      } else {
-        expect(find.byKey(const ValueKey('ghst-nav-tracking')), findsOneWidget);
-      }
-      expectNoCommerce();
-      expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox.shrink());
-    });
+    testWidgets(
+      'customer home shows delivery-only services and promo hub at $width',
+      (tester) async {
+        await setup(tester, width, {});
+        expect(find.byType(GhstHomeScreen), findsOneWidget);
+        expect(find.text('Bạn muốn giao hàng đến đâu?'), findsOneWidget);
+        expect(find.text('Dịch vụ Giao hàng định vị GPS'), findsOneWidget);
+        expect(find.text('Theo dõi đơn hàng'), findsOneWidget);
+        expect(find.text('Giải trí & Săn Xu giảm 20% cước'), findsOneWidget);
+        expect(find.text('Vòng Xoay May Mắn'), findsOneWidget);
+        expect(find.text('Hộp Mù Bí Ẩn'), findsOneWidget);
+        for (final service in ['Giao nhanh', 'Ghép đơn 2H', 'Xe tải nhẹ']) {
+          expect(find.text(service), findsOneWidget, reason: service);
+        }
+        if (width >= 860) {
+          expect(find.text('GIAO HÀNG ĐỊNH VỊ GPS'), findsOneWidget);
+        } else {
+          expect(
+            find.byKey(const ValueKey('ghst-nav-tracking')),
+            findsOneWidget,
+          );
+        }
+        expectNoCommerce();
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
 
     testWidgets(
       'merchant role is hidden and falls back to customer at $width',

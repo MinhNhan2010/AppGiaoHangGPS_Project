@@ -4,6 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/config/env_config.dart';
+import '../../core/config/feature_flags.dart';
+import '../../core/gps/nearest_driver_dispatch_engine.dart';
+import '../../core/gps/next_gen_logistics_suite_engine.dart';
+import '../../core/gps/smart_operations_suite_engine.dart';
 import '../../core/gps/stop_order_optimizer.dart';
 import '../../core/integrations/cloud_account_session.dart';
 import '../../core/integrations/cloud_orders_service.dart';
@@ -14,16 +18,19 @@ import '../../core/integrations/photon_address_service.dart';
 import '../../core/network/public_json_api.dart';
 import '../../core/theme/ghst_theme_tokens.dart';
 import '../../core/utils/currency_formatter.dart';
-import '../../core/utils/geo_math.dart';
+import '../../core/utils/delivery_pricing_and_cod_advisor.dart';
 import '../../data/datasources/local/app_state_store.dart';
 import '../../domain/entities/geo_point.dart';
 import '../../domain/entities/vehicle_class.dart';
 import '../screens/cloud_address_book_screen.dart';
+import '../screens/cloud_promo_events_screen.dart';
 import 'animated_3d_ui_icons.dart';
 import 'cloud_commerce_dialog.dart';
 import 'cloud_logistics_panels.dart';
 import 'cloud_order_labels.dart';
 import 'cloud_session_boundary.dart';
+import 'customer_next_gen_widgets.dart';
+import 'customer_smart_order_widgets.dart';
 import 'delivery_utilities_widgets.dart';
 import 'delivery_weather_strip.dart';
 import 'motion_3d_effects.dart';
@@ -104,13 +111,20 @@ class _CloudOrderFormState extends State<CloudOrderForm> {
   bool _reverseBusy = false;
   String _serviceType = 'standard', _payment = 'sender_cash', _merchant = '';
   VehicleClass _vehicle = VehicleClass.motorbike;
+  BusinessCodSegment _codSegment = BusinessCodSegment.retail;
+  bool _codSegmentManual = false;
+  int? _optimizedRoadMeters;
   bool _isRoundTrip = false,
       _preferEv = false,
       _greenFund = false,
       _requirePod = false,
       _requireOtp = false,
       _requireSignature = false,
-      _useCoins = false;
+      _useCoins = false,
+      _safeDrop = false,
+      _waterproofWrap = false;
+  String _safeDropInstruction = SafeDropPresets.options.first;
+  List<CommunityHazardPin> _activeHazards = const [];
   Map<String, dynamic>? _quote;
   Map<String, Map<String, dynamic>>? _serviceEta;
   bool _busy = false;
@@ -214,11 +228,22 @@ class _CloudOrderFormState extends State<CloudOrderForm> {
         _serviceType = _vehicle.heavy ? 'truck' : 'standard';
       }
       if (_vehicle == VehicleClass.evScooter) _preferEv = true;
+      if (!_codSegmentManual) {
+        _codSegment = _vehicle.heavy
+            ? BusinessCodSegment.b2bWholesale
+            : BusinessCodSegment.retail;
+      }
+      _optimizedRoadMeters = null;
       _greenFund = source['green_fund'] == true;
       _requirePod = source['require_pod'] == true;
       _requireOtp = source['require_otp'] == true;
       _requireSignature = source['require_signature'] == true;
       _useCoins = source['use_coins'] == true;
+      _safeDrop = source['safe_drop'] == true;
+      final savedSafeDropInstr = '${source['safe_drop_instruction'] ?? ''}'.trim();
+      if (savedSafeDropInstr.isNotEmpty) {
+        _safeDropInstruction = savedSafeDropInstr;
+      }
       if (source['extra_stops'] is List) {
         for (final raw in (source['extra_stops'] as List).take(5)) {
           if (raw is Map) {
@@ -262,6 +287,9 @@ class _CloudOrderFormState extends State<CloudOrderForm> {
       if (_requireOtp) 'require_otp': true,
       if (_requireSignature) 'require_signature': true,
       if (_useCoins) 'use_coins': true,
+      if (_safeDrop) 'safe_drop': true,
+      if (_safeDrop) 'safe_drop_instruction': _safeDropInstruction,
+      if (_waterproofWrap) 'waterproof_wrap': true,
     };
     for (final entry in _fields.entries) {
       final text = entry.value.text.trim();
@@ -340,6 +368,10 @@ class _CloudOrderFormState extends State<CloudOrderForm> {
       _focusedMapPoint = null;
       _activeMapTarget = 'pickup';
       _serviceType = 'standard';
+      _vehicle = VehicleClass.motorbike;
+      _codSegment = BusinessCodSegment.retail;
+      _codSegmentManual = false;
+      _optimizedRoadMeters = null;
       _payment = 'sender_cash';
       _merchant = '';
       _isRoundTrip = false;
@@ -348,6 +380,9 @@ class _CloudOrderFormState extends State<CloudOrderForm> {
       _requirePod = false;
       _requireOtp = false;
       _useCoins = false;
+      _safeDrop = false;
+      _waterproofWrap = false;
+      _safeDropInstruction = SafeDropPresets.options.first;
       _quote = null;
       _error = null;
       _routeNotice = null;
@@ -384,6 +419,11 @@ class _CloudOrderFormState extends State<CloudOrderForm> {
     for (final controller in _fields.values) {
       controller.addListener(_changed);
     }
+    unawaited(
+      CommunityHazardStore.loadActive().then((pins) {
+        if (mounted) setState(() => _activeHazards = pins);
+      }).catchError((Object _) {}),
+    );
     _fieldValues.addAll({
       for (final entry in _fields.entries) entry.key: entry.value.text,
     });
@@ -420,6 +460,7 @@ class _CloudOrderFormState extends State<CloudOrderForm> {
     if (_activeMapTarget.startsWith('stop:')) {
       _activeMapTarget = _pickupPoint == null ? 'pickup' : 'dropoff';
     }
+    _optimizedRoadMeters = null;
     setState(() => _quote = null);
     _scheduleDraftSync();
   }
@@ -434,6 +475,7 @@ class _CloudOrderFormState extends State<CloudOrderForm> {
     _invalidated = true;
     _draftSaveTimer?.cancel();
     _quote = null;
+    _optimizedRoadMeters = null;
     _pickupPoint = null;
     _dropoffPoint = null;
     _focusedMapPoint = null;
@@ -450,14 +492,28 @@ class _CloudOrderFormState extends State<CloudOrderForm> {
 
   void _changed() {
     var changed = false;
+    var refreshLiveCalculation = false;
+    const liveFields = {
+      'weight_kg',
+      'cod_amount',
+      'declared_value',
+      'length_cm',
+      'width_cm',
+      'height_cm',
+    };
     for (final entry in _fields.entries) {
       if (_fieldValues[entry.key] != entry.value.text) {
         changed = true;
         _fieldValues[entry.key] = entry.value.text;
+        if (liveFields.contains(entry.key)) {
+          refreshLiveCalculation = true;
+        }
       }
     }
     if (changed) {
-      if (mounted && _quote != null) setState(() => _quote = null);
+      if (mounted && (_quote != null || refreshLiveCalculation)) {
+        setState(() => _quote = null);
+      }
       _scheduleDraftSync();
     }
   }
@@ -580,6 +636,7 @@ class _CloudOrderFormState extends State<CloudOrderForm> {
     setState(() {
       _assignTargetPoint(target, point);
       _focusedMapPoint = point;
+      _optimizedRoadMeters = null;
       _quote = null;
       _error = null;
       if (target == 'pickup' && _dropoffPoint == null) {
@@ -604,6 +661,7 @@ class _CloudOrderFormState extends State<CloudOrderForm> {
     setState(() {
       _assignTargetPoint(target, pos);
       _focusedMapPoint = pos;
+      _optimizedRoadMeters = null;
       _quote = null;
       _error = null;
       if (controller != null && liveAddr.isNotEmpty) {
@@ -673,35 +731,42 @@ class _CloudOrderFormState extends State<CloudOrderForm> {
       'pickup_lng': _pickupPoint!.longitude,
       'dropoff_lat': _dropoffPoint!.latitude,
       'dropoff_lng': _dropoffPoint!.longitude,
-      'weight_kg': double.parse(_fields['weight_kg']!.text.trim()),
-      'cod_amount': int.parse(
-        _fields['cod_amount']!.text.trim().isEmpty
-            ? '0'
-            : _fields['cod_amount']!.text.trim(),
-      ),
+      'weight_kg': parseDecimalInput(_fields['weight_kg']!.text)!,
+      'cod_amount': _fields['cod_amount']!.text.trim().isEmpty
+          ? 0
+          : (parseVndInput(_fields['cod_amount']!.text) ?? 0),
       'service_type': _serviceType,
       'vehicle_type': _vehicle.id,
       'payment_method': _payment == 'sender_bank_qr' ? 'sender_cash' : _payment,
       if (_merchant.isNotEmpty) 'merchant_id': _merchant,
     };
     for (final dim in ['length_cm', 'width_cm', 'height_cm']) {
-      final raw = _fields[dim]!.text.trim();
-      final parsed = double.tryParse(raw);
+      final parsed = parseDecimalInput(_fields[dim]!.text);
       if (parsed != null && parsed > 0) result[dim] = parsed;
     }
-    final declared = int.tryParse(_fields['declared_value']!.text.trim());
+    final declared = parseVndInput(_fields['declared_value']!.text);
     if (declared != null && declared > 0) result['declared_value'] = declared;
     final note = _fields['buyer_note']!.text.trim();
     if (note.isNotEmpty) result['buyer_note'] = note;
     final scheduled = _fields['scheduled_at']!.text.trim();
-    if (scheduled.isNotEmpty) result['scheduled_at'] = scheduled;
+    if (scheduled.isNotEmpty) {
+      result['scheduled_at'] = scheduled;
+      result['scheduled_dispatch_lead_minutes'] = 15;
+    }
     if (_isRoundTrip) result['is_round_trip'] = true;
     if (_preferEv) result['prefer_ev'] = true;
     if (_greenFund) result['green_fund'] = true;
-    if (_requirePod) result['require_pod'] = true;
-    if (_requireOtp) result['require_otp'] = true;
+    if (_requirePod || _safeDrop) result['require_pod'] = true;
+    if (_requireOtp && !_safeDrop) result['require_otp'] = true;
     if (_requireSignature) result['require_signature'] = true;
     if (_useCoins) result['use_coins'] = true;
+    if (_safeDrop) {
+      result['safe_drop'] = true;
+      result['safe_drop_instruction'] = _safeDropInstruction;
+    }
+    if (_waterproofWrap) {
+      result['waterproof_wrap'] = true;
+    }
     if (_extraStops.isNotEmpty) {
       result['extra_stops'] = [
         for (final s in _extraStops)
@@ -862,6 +927,7 @@ class _CloudOrderFormState extends State<CloudOrderForm> {
             _activeMapTarget = 'dropoff';
           }
         }
+        _optimizedRoadMeters = plan.optimizedMeters.round();
         _routeNotice = plan.improves
             ? 'Đã sắp xếp lại điểm dừng: ${km(plan.currentMeters)} km → ${km(plan.optimizedMeters)} km đường bộ.'
             : 'Thứ tự hiện tại đã ngắn nhất: ${km(plan.currentMeters)} km đường bộ.';
@@ -923,6 +989,7 @@ class _CloudOrderFormState extends State<CloudOrderForm> {
           : TextInputType.text,
       decoration: InputDecoration(
         labelText: label,
+        hintText: key == 'cod_amount' ? '0 (Mặc định không thu hộ)' : null,
         suffixText: suffixText,
         border: const OutlineInputBorder(),
         counterText: '',
@@ -931,25 +998,22 @@ class _CloudOrderFormState extends State<CloudOrderForm> {
         final value = raw?.trim() ?? '';
         if (key == 'cod_amount') {
           if (value.isEmpty) return null;
-          final number = int.tryParse(value);
-          return number == null || number < 0 || number > 20000000
+          final number = parseVndInput(value);
+          return number == null || number < 0 || number > maxEnterpriseCodVnd
               ? 'COD từ 0 đến 20.000.000 đồng'
               : null;
         }
         if (key == 'declared_value') {
           if (value.isEmpty) return null;
-          final number = int.tryParse(value);
-          return number == null || number < 0 || number > 30000000
+          final number = parseVndInput(value);
+          return number == null || number < 0 || number > maxDeclaredValueVnd
               ? 'Khai giá từ 0 đến 30.000.000 đồng'
               : null;
         }
         if (['length_cm', 'width_cm', 'height_cm'].contains(key)) {
           if (value.isEmpty) return null;
-          final number = double.tryParse(value);
-          return number == null ||
-                  !number.isFinite ||
-                  number < 0 ||
-                  number > 300
+          final number = parseDecimalInput(value);
+          return number == null || number < 0 || number > 300
               ? 'Kích thước 0–300 cm'
               : null;
         }
@@ -966,18 +1030,14 @@ class _CloudOrderFormState extends State<CloudOrderForm> {
           return 'Số điện thoại Việt Nam không hợp lệ';
         }
         if (numeric) {
-          final number = double.tryParse(value);
-          if (key == 'weight_kg' &&
-              number != null &&
-              number.isFinite &&
-              number > _vehicle.maxKg) {
+          final number = parseDecimalInput(value);
+          if (key == 'weight_kg' && number != null && number > _vehicle.maxKg) {
             return 'Tối đa ${_vehicle.maxKg} kg với ${_vehicle.label} — hãy chọn loại xe lớn hơn';
           }
           final maxWeight = key == 'weight_kg'
               ? _vehicle.maxKg
               : (_serviceType == 'truck' ? 500 : 30);
           if (number == null ||
-              !number.isFinite ||
               number.abs() > maxWeight ||
               key == 'weight_kg' && number <= 0) {
             return 'Giá trị không hợp lệ';
@@ -1024,6 +1084,7 @@ class _CloudOrderFormState extends State<CloudOrderForm> {
           _dropoffPoint = point;
         }
         _focusedMapPoint = point;
+        _optimizedRoadMeters = null;
       }
       _quote = null;
       _error = null;
@@ -1084,16 +1145,52 @@ class _CloudOrderFormState extends State<CloudOrderForm> {
         _serviceType = vehicle.heavy ? 'truck' : 'standard';
       }
       if (vehicle == VehicleClass.evScooter) _preferEv = true;
+      if (!_codSegmentManual) {
+        _codSegment = vehicle.heavy
+            ? BusinessCodSegment.b2bWholesale
+            : BusinessCodSegment.retail;
+      }
       _quote = null;
       _error = null;
     });
     _scheduleDraftSync();
   }
 
+  InstantRouteFareEstimate? _computeInstantFare() {
+    if (_pickupPoint == null || _dropoffPoint == null) return null;
+    final rawWeight = parseDecimalInput(_fields['weight_kg']!.text);
+    final rawLength = parseDecimalInput(_fields['length_cm']!.text) ?? 0;
+    final rawWidth = parseDecimalInput(_fields['width_cm']!.text) ?? 0;
+    final rawHeight = parseDecimalInput(_fields['height_cm']!.text) ?? 0;
+    final declaredVal = parseVndInput(_fields['declared_value']!.text) ?? 0;
+    final stops = [
+      for (final s in _extraStops)
+        if (s.point != null) s.point!,
+    ];
+    return estimateInstantRouteFare(
+      pickup: _pickupPoint!,
+      dropoff: _dropoffPoint!,
+      extraStops: stops,
+      vehicle: _vehicle,
+      serviceType: _serviceType,
+      weightKg: rawWeight != null && rawWeight > 0 ? rawWeight : 1.0,
+      lengthCm: rawLength > 0 ? rawLength : 0,
+      widthCm: rawWidth > 0 ? rawWidth : 0,
+      heightCm: rawHeight > 0 ? rawHeight : 0,
+      declaredValue: declaredVal > 0 ? declaredVal : 0,
+      isRoundTrip: _isRoundTrip,
+      preferEv: _preferEv,
+      greenFund: _greenFund,
+      useCoins: _useCoins,
+      availableCoins: _availableCoins,
+      roadDistanceMetersOverride: _optimizedRoadMeters,
+    );
+  }
+
   double _estimatedDistanceKm() {
-    if (_pickupPoint != null && _dropoffPoint != null) {
-      final km = GeoMath.distanceMeters(_pickupPoint!, _dropoffPoint!) / 1000.0;
-      if (km.isFinite && km >= 0.5) return km.clamp(0.5, 200.0);
+    final instant = _computeInstantFare();
+    if (instant != null) {
+      return instant.distanceKm.clamp(0.5, 200.0);
     }
     return 5.0;
   }
@@ -1819,6 +1916,7 @@ class _CloudOrderFormState extends State<CloudOrderForm> {
                     _dropoffPoint = place.point;
                   }
                   _focusedMapPoint = place.point;
+                  _optimizedRoadMeters = null;
                   _quote = null;
                   _error = null;
                 });
@@ -1830,9 +1928,706 @@ class _CloudOrderFormState extends State<CloudOrderForm> {
     );
   }
 
+  Widget _buildInstantFareCard(
+    BuildContext context,
+    InstantRouteFareEstimate? estimate,
+  ) {
+    final tokens = GhstThemeTokens.of(context);
+    if (estimate == null) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Container(
+          key: const ValueKey('order-form-instant-fare-hint'),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          decoration: BoxDecoration(
+            color: tokens.cardSubtle,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: tokens.border),
+          ),
+          child: Row(
+            children: [
+              GhstButtonIcon(
+                Icons.route_outlined,
+                size: 16,
+                color: tokens.sapphire.foreground,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Ghim điểm lấy [A] và điểm giao [B] để tự động tính quãng đường ra tiền tức thì.',
+                  style: TextStyle(fontSize: 12, color: tokens.inkSecondary),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    Widget pill(String text, {TonePair? tone}) {
+      final pair = tone ?? tokens.sapphire;
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: pair.fill,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: pair.border),
+        ),
+        child: Text(
+          text,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w700,
+            color: pair.foreground,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: GhstLuminousCard(
+        key: const ValueKey('order-form-instant-fare-card'),
+        accentGlow: tokens.emerald.glow,
+        padding: const EdgeInsets.all(14),
+        borderRadius: 14,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    GhstButtonIcon(
+                      Icons.calculate_outlined,
+                      size: 18,
+                      color: tokens.emerald.foreground,
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        'Tính nhanh quãng đường & cước phí',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 13.5,
+                          color: tokens.ink,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                pill(
+                  '${estimate.distanceKm.toStringAsFixed(1)} km · ~${estimate.estimatedMinutes} phút',
+                  tone: tokens.sapphire,
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  CurrencyFormatter.formatVnd(estimate.payableFee),
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w900,
+                    color: tokens.emerald.foreground,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                if (estimate.coinDiscount > 0)
+                  Text(
+                    CurrencyFormatter.formatVnd(estimate.shippingFee),
+                    style: TextStyle(
+                      fontSize: 13,
+                      decoration: TextDecoration.lineThrough,
+                      color: tokens.inkSecondary,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                Text(
+                  '(${_vehicle.shortLabel} · ${cloudServiceTypes[_serviceType] ?? _serviceType})',
+                  style: TextStyle(fontSize: 12, color: tokens.inkSecondary),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                pill(
+                  '${estimate.freeKm} km đầu: ${CurrencyFormatter.formatVnd(estimate.baseFee)}',
+                ),
+                if (estimate.billableExtraKm > 0)
+                  pill(
+                    '+${estimate.billableExtraKm} km: ${CurrencyFormatter.formatVnd(estimate.distanceFee)}',
+                  ),
+                if (estimate.weightFee > 0)
+                  pill(
+                    'Vượt ${estimate.billableExtraKg} kg: ${CurrencyFormatter.formatVnd(estimate.weightFee)}',
+                    tone: tokens.amber,
+                  ),
+                if (estimate.vehicleFee > 0)
+                  pill(
+                    'Phụ phí ${_vehicle.shortLabel}: ${CurrencyFormatter.formatVnd(estimate.vehicleFee)}',
+                    tone: tokens.violet,
+                  ),
+                if (estimate.stopFee > 0)
+                  pill(
+                    '+${estimate.legCount - 1} điểm dừng: ${CurrencyFormatter.formatVnd(estimate.stopFee)}',
+                    tone: tokens.amber,
+                  ),
+                if (estimate.roundTripFee > 0)
+                  pill(
+                    'Khứ hồi +60%: ${CurrencyFormatter.formatVnd(estimate.roundTripFee)}',
+                    tone: tokens.amber,
+                  ),
+                if (estimate.insuranceFee > 0)
+                  pill(
+                    'Bảo hiểm: ${CurrencyFormatter.formatVnd(estimate.insuranceFee)}',
+                    tone: tokens.sapphire,
+                  ),
+                if (estimate.greenFee > 0)
+                  pill(
+                    'Quỹ Xanh: ${CurrencyFormatter.formatVnd(estimate.greenFee)}',
+                    tone: tokens.emerald,
+                  ),
+                if (estimate.coinDiscount > 0)
+                  pill(
+                    'Giảm Xu: -${CurrencyFormatter.formatVnd(estimate.coinDiscount)}',
+                    tone: tokens.emerald,
+                  ),
+                if (estimate.estimatedCo2SavedGrams > 0)
+                  pill(
+                    'EV: -${estimate.estimatedCo2SavedGrams} g CO2',
+                    tone: tokens.emerald,
+                  ),
+              ],
+            ),
+            if (estimate.validationWarning != null) ...[
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 7,
+                ),
+                decoration: BoxDecoration(
+                  color: tokens.rose.fill,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: tokens.rose.border),
+                ),
+                child: Text(
+                  estimate.validationWarning!,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: tokens.rose.foreground,
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(height: 8),
+            Text(
+              'Tạm tính tức thời theo công thức quãng đường hệ thống · Bấm "Lấy báo giá" để chốt giá chính thức.',
+              style: TextStyle(fontSize: 11.5, color: tokens.inkSecondary),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBusinessCodAdvisor(
+    BuildContext context,
+    InstantRouteFareEstimate? estimate,
+  ) {
+    final tokens = GhstThemeTokens.of(context);
+    final shippingFee = estimate?.payableFee ?? 0;
+    final rawCod = parseVndInput(_fields['cod_amount']!.text) ?? 0;
+    final declaredVal = parseVndInput(_fields['declared_value']!.text) ?? 0;
+    final rawWeight = parseDecimalInput(_fields['weight_kg']!.text) ?? 1.0;
+
+    final advice = buildBusinessCodAdvice(
+      segment: _codSegment,
+      currentCod: rawCod,
+      estimatedShippingFee: shippingFee,
+      paymentMethod: _payment,
+      declaredValue: declaredVal > 0 ? declaredVal : 0,
+      weightKg: rawWeight > 0 ? rawWeight : 1.0,
+      vehicle: _vehicle,
+      requireOtp: _requireOtp,
+    );
+
+    final netTone = advice.businessNetReceive < 0
+        ? tokens.rose
+        : advice.businessNetReceive > 0
+        ? tokens.emerald
+        : tokens.sapphire;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: GhstLuminousCard(
+        key: const ValueKey('order-form-business-cod-advisor'),
+        accentGlow: tokens.sapphire.glow,
+        padding: const EdgeInsets.all(14),
+        borderRadius: 14,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    GhstButtonIcon(
+                      Icons.storefront_outlined,
+                      size: 18,
+                      color: tokens.sapphire.foreground,
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        'Gợi ý giá thu hộ cho doanh nghiệp',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 13.5,
+                          color: tokens.ink,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (advice.riskLevel != CodRiskLevel.low)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: advice.riskLevel == CodRiskLevel.high
+                          ? tokens.rose.fill
+                          : tokens.amber.fill,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: advice.riskLevel == CodRiskLevel.high
+                            ? tokens.rose.border
+                            : tokens.amber.border,
+                      ),
+                    ),
+                    child: Text(
+                      advice.riskLevel == CodRiskLevel.high
+                          ? 'COD rủi ro cao'
+                          : 'COD trung bình-cao',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color: advice.riskLevel == CodRiskLevel.high
+                            ? tokens.rose.foreground
+                            : tokens.amber.foreground,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final seg in BusinessCodSegment.values)
+                  ChoiceChip(
+                    key: ValueKey('cod-segment-${seg.name}'),
+                    showCheckmark: false,
+                    label: Text(seg.label),
+                    selected: _codSegment == seg,
+                    onSelected: _busy || !_sameAccount
+                        ? null
+                        : (_) => setState(() {
+                            _codSegment = seg;
+                            _codSegmentManual = true;
+                          }),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final item in advice.suggestions)
+                  ActionChip(
+                    key: ValueKey('cod-suggest-${item.amount}'),
+                    avatar: GhstButtonIcon(
+                      item.recommended
+                          ? Icons.auto_awesome_outlined
+                          : Icons.sell_outlined,
+                      size: 14,
+                      color: item.recommended
+                          ? tokens.emerald.foreground
+                          : tokens.sapphire.foreground,
+                    ),
+                    label: Text(
+                      '${CurrencyFormatter.formatVnd(item.amount)} · ${item.label}',
+                    ),
+                    onPressed: _busy || !_sameAccount
+                        ? null
+                        : () {
+                            _fields['cod_amount']!.text = '${item.amount}';
+                            setState(() {
+                              _quote = null;
+                              _error = null;
+                            });
+                            _scheduleDraftSync();
+                          },
+                  ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            if (_quote == null)
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: tokens.cardSubtle,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: tokens.border),
+                ),
+                child: Wrap(
+                  spacing: 14,
+                  runSpacing: 6,
+                  children: [
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'Khách nhận trả',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: tokens.inkSecondary,
+                          ),
+                        ),
+                        Text(
+                          CurrencyFormatter.formatVnd(
+                            advice.recipientPaysTotal,
+                          ),
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                            color: tokens.ink,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'Phí ship',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: tokens.inkSecondary,
+                          ),
+                        ),
+                        Text(
+                          CurrencyFormatter.formatVnd(
+                            advice.estimatedShippingFee,
+                          ),
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                            color: tokens.ink,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'DN thực nhận',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: tokens.inkSecondary,
+                          ),
+                        ),
+                        Text(
+                          '${advice.businessNetReceive < 0 ? '-' : ''}${CurrencyFormatter.formatVnd(advice.businessNetReceive.abs())}',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                            color: netTone.foreground,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              )
+            else
+              Text(
+                'Đã chốt báo giá cước chính thức ở thẻ bên dưới.',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: tokens.emerald.foreground,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            const SizedBox(height: 8),
+            Text(
+              advice.advisoryNote,
+              style: TextStyle(fontSize: 12, color: tokens.inkSecondary),
+            ),
+            if (advice.shouldSuggestOtp || advice.shouldSuggestInsurance) ...[
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  if (advice.shouldSuggestOtp)
+                    OutlinedButton.icon(
+                      key: const ValueKey('cod-advisor-enable-otp'),
+                      onPressed: _busy || !_sameAccount
+                          ? null
+                          : () {
+                              setState(() {
+                                _requireOtp = true;
+                                _quote = null;
+                              });
+                              _scheduleDraftSync();
+                            },
+                      icon: const GhstButtonIcon(Icons.pin_outlined, size: 16),
+                      label: const Text('Bật OTP 6 số'),
+                    ),
+                  if (advice.shouldSuggestInsurance)
+                    OutlinedButton.icon(
+                      key: const ValueKey('cod-advisor-sync-declared'),
+                      onPressed: _busy || !_sameAccount
+                          ? null
+                          : () {
+                              _fields['declared_value']!.text =
+                                  '${advice.currentCod}';
+                              setState(() {
+                                _quote = null;
+                                _error = null;
+                              });
+                              _scheduleDraftSync();
+                            },
+                      icon: const GhstButtonIcon(
+                        Icons.verified_user_outlined,
+                        size: 16,
+                      ),
+                      label: const Text('Điền khai giá = COD'),
+                    ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPrepaidPostpaidStrip(
+    BuildContext context,
+    InstantRouteFareEstimate? estimate,
+  ) {
+    final tokens = GhstThemeTokens.of(context);
+    final rawCod = parseVndInput(_fields['cod_amount']!.text) ?? 0;
+    final sampleOrder = <String, dynamic>{
+      'shipping_fee': estimate?.shippingFee ?? 0,
+      'coin_discount': estimate?.coinDiscount ?? 0,
+      'payable_fee': estimate?.payableFee ?? 0,
+      'cod_amount': rawCod.clamp(0, maxEnterpriseCodVnd),
+      'payment_status': 'UNPAID',
+      'details': {'payment_method': _payment},
+    };
+    final fin = analyzeDriverOrderFinancials(sampleOrder);
+    final isPrepaid = fin.freightMode.isPrepaid;
+    final tone = _payment == 'sender_bank_qr'
+        ? tokens.sapphire
+        : isPrepaid
+        ? tokens.emerald
+        : tokens.amber;
+
+    final String modeHeadline = switch (_payment) {
+      'sender_bank_qr' => 'PHÍ TRẢ TRƯỚC · Chuyển khoản QR Online',
+      'recipient_cash' =>
+        'PHÍ TRẢ SAU · Người nhận thanh toán tại điểm giao [B]',
+      _ => 'PHÍ TRẢ TRƯỚC · Người gửi thanh toán tại điểm lấy [A]',
+    };
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Container(
+        key: const ValueKey('order-form-freight-settlement-strip'),
+        padding: const EdgeInsets.all(11),
+        decoration: BoxDecoration(
+          color: tone.fill,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: tone.border),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                GhstButtonIcon(
+                  isPrepaid
+                      ? Icons.payments_outlined
+                      : Icons.local_atm_outlined,
+                  size: 16,
+                  color: tone.foreground,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    modeHeadline,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      color: tone.foreground,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 12,
+              runSpacing: 4,
+              children: [
+                Text(
+                  'Thu tại điểm lấy [A]: ${CurrencyFormatter.formatVnd(fin.collectAtPickupVnd)}',
+                  style: TextStyle(fontSize: 11.5, color: tokens.ink),
+                ),
+                Text(
+                  'Thu tại điểm giao [B] (gồm COD): ${CurrencyFormatter.formatVnd(fin.collectAtDropoffVnd)}',
+                  style: TextStyle(fontSize: 11.5, color: tokens.ink),
+                ),
+                Text(
+                  'Hoàn trả COD cho người gửi: ${CurrencyFormatter.formatVnd(fin.remitCodVnd)}',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: tokens.ink,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _applyAiParcelRecommendation(AiParcelRecommendation rec) {
+    if (!mounted || !_sameAccount) return;
+    setState(() {
+      _fields['weight_kg']!.text = rec.estimatedWeightKg
+          .toStringAsFixed(rec.estimatedWeightKg % 1 == 0 ? 0 : 1);
+      _fields['length_cm']!.text = '${rec.lengthCm}';
+      _fields['width_cm']!.text = '${rec.widthCm}';
+      _fields['height_cm']!.text = '${rec.heightCm}';
+      _fields['declared_value']!.text = '${rec.suggestedDeclaredValueVnd}';
+      if (_fields['package_description']!.text.trim().isEmpty) {
+        _fields['package_description']!.text = rec.categoryLabelVi;
+      }
+      if (_fields['buyer_note']!.text.trim().isEmpty) {
+        _fields['buyer_note']!.text = rec.handlingNoteVi;
+      }
+      _vehicle = VehicleClass.byId(rec.recommendedVehicleId);
+      _preferEv = rec.preferEv;
+      if (_vehicle == VehicleClass.truck) {
+        _serviceType = 'truck';
+      }
+      _quote = null;
+      _error = null;
+    });
+    _scheduleDraftSync();
+  }
+
+  void _applySmartPaste(SmartParsedOrder parsed) {
+    if (!mounted || !_sameAccount) return;
+    setState(() {
+      if (parsed.recipientName != null && parsed.recipientName!.isNotEmpty) {
+        _fields['recipient_name']!.text = parsed.recipientName!;
+      }
+      if (parsed.recipientPhone != null && parsed.recipientPhone!.isNotEmpty) {
+        _fields['recipient_phone']!.text = parsed.recipientPhone!;
+      }
+      if (parsed.dropoffAddress != null && parsed.dropoffAddress!.isNotEmpty) {
+        _fields['dropoff_address']!.text = parsed.dropoffAddress!;
+      }
+      if (parsed.codAmount != null && parsed.codAmount! > 0) {
+        _fields['cod_amount']!.text = '${parsed.codAmount!.round()}';
+      }
+      if (parsed.weightKg != null && parsed.weightKg! > 0) {
+        _fields['weight_kg']!.text = parsed.weightKg!
+            .toStringAsFixed(parsed.weightKg! % 1 == 0 ? 0 : 1);
+      }
+      if (parsed.packageDescription != null &&
+          parsed.packageDescription!.isNotEmpty) {
+        _fields['package_description']!.text = parsed.packageDescription!;
+      }
+      if (parsed.note != null && parsed.note!.isNotEmpty) {
+        _fields['buyer_note']!.text = parsed.note!;
+      }
+      _quote = null;
+      _error = null;
+    });
+    _scheduleDraftSync();
+  }
+
+  MultiStopEvaluation? _evaluateCurrentMultiStop() {
+    final pickup = _pickupPoint;
+    if (pickup == null || _extraStops.isEmpty) return null;
+    final stops = <({String address, GeoPoint point})>[
+      for (var i = 0; i < _extraStops.length; i++)
+        if (_extraStops[i].point != null)
+          (
+            address: _extraStops[i].address.text.trim().isEmpty
+                ? 'Điểm dừng #${i + 1}'
+                : _extraStops[i].address.text.trim(),
+            point: _extraStops[i].point!,
+          ),
+      if (_dropoffPoint != null)
+        (
+          address: _fields['dropoff_address']!.text.trim().isEmpty
+              ? 'Điểm giao cuối'
+              : _fields['dropoff_address']!.text.trim(),
+          point: _dropoffPoint!,
+        ),
+    ];
+    if (stops.length < 2) return null;
+    return MultiStopLegCalculator.evaluate(pickup: pickup, stops: stops);
+  }
+
   @override
   Widget build(BuildContext context) {
     final tokens = GhstThemeTokens.of(context);
+    final instantEstimate = _computeInstantFare();
+    final multiStopEval = _evaluateCurrentMultiStop();
     return Scaffold(
       backgroundColor: widget.embedded ? Colors.transparent : null,
       appBar: widget.embedded
@@ -1851,9 +2646,16 @@ class _CloudOrderFormState extends State<CloudOrderForm> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     _buildDraftBanner(context),
+                    SmartPasteOrderBar(onParsed: _applySmartPaste),
+                    const SizedBox(height: 12),
                     _googleMapPicker(),
                     _address('pickup', 'Địa chỉ lấy hàng'),
                     _address('dropoff', 'Địa chỉ giao hàng'),
+                    _buildInstantFareCard(context, instantEstimate),
+                    if (multiStopEval != null) ...[
+                      const SizedBox(height: 8),
+                      MultiStopBreakdownCard(evaluation: multiStopEval),
+                    ],
                     if (widget.weatherService != null ||
                         EnvConfig.deliveryApiBaseUrl.isNotEmpty) ...[
                       const SizedBox(height: 8),
@@ -1866,6 +2668,24 @@ class _CloudOrderFormState extends State<CloudOrderForm> {
                     ShippingLabelScanner(
                       api: widget.ocrApi,
                       onApply: _applyScannedShippingLabel,
+                    ),
+                    const SizedBox(height: 10),
+                    CustomerParcelAndWeatherBar(
+                      pickupPoint: _pickupPoint,
+                      dropoffPoint: _dropoffPoint,
+                      baseEtaMinutes: instantEstimate?.estimatedMinutes ?? 25,
+                      vehicleId: _vehicle.id,
+                      packageDescription: _fields['package_description']!.text,
+                      activeHazards: _activeHazards,
+                      waterproofWrap: _waterproofWrap,
+                      onWaterproofWrapChanged: (v) {
+                        setState(() {
+                          _waterproofWrap = v;
+                          _quote = null;
+                        });
+                        _scheduleDraftSync();
+                      },
+                      onApplyParcelRecommendation: _applyAiParcelRecommendation,
                     ),
                     const SizedBox(height: 12),
                     _text('recipient_name', 'Tên người nhận', max: 120),
@@ -1893,6 +2713,7 @@ class _CloudOrderFormState extends State<CloudOrderForm> {
                       numeric: true,
                       suffixText: 'đ',
                     ),
+                    _buildBusinessCodAdvisor(context, instantEstimate),
                     const SizedBox(height: 4),
                     _buildVehicleSelector(context),
                     const SizedBox(height: 16),
@@ -1947,6 +2768,8 @@ class _CloudOrderFormState extends State<CloudOrderForm> {
                               _scheduleDraftSync();
                             },
                     ),
+                    if (_quote == null)
+                      _buildPrepaidPostpaidStrip(context, instantEstimate),
                     if (widget.merchants.isNotEmpty) ...[
                       const SizedBox(height: 16),
                       DropdownButtonFormField<String>(
@@ -2015,6 +2838,65 @@ class _CloudOrderFormState extends State<CloudOrderForm> {
                               _scheduleDraftSync();
                             },
                     ),
+                    if ((GhstFeatures.promoHubEnabled ||
+                            GhstFeatures.commerceEnabled) &&
+                        _accountSession != null &&
+                        _sameAccount)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton.icon(
+                          key: const ValueKey('order-form-open-promo-hub'),
+                          onPressed: _busy
+                              ? null
+                              : () async {
+                                  final session = _accountSession!;
+                                  await openCloudPromoEvents(context, session);
+                                  if (!mounted || !_sameAccount) return;
+                                  await session.refresh();
+                                  if (mounted) {
+                                    setState(() => _quote = null);
+                                  }
+                                },
+                          icon: const GhstAiIcon(
+                            style: Icon3dStyle.luckyWheel,
+                            size: 18,
+                            circular: true,
+                          ),
+                          label: const Text(
+                            'Săn thêm Xu (Vòng Xoay · Điểm danh · Hộp Mù)',
+                          ),
+                        ),
+                      ),
+                    const SizedBox(height: 12),
+                    ScheduledAndSafeDropCard(
+                      scheduledController: _fields['scheduled_at']!,
+                      safeDrop: _safeDrop,
+                      safeDropInstruction: _safeDropInstruction,
+                      onSafeDropChanged: (val) {
+                        final rules = SafeDropPresets.applySafeDropRules(val);
+                        setState(() {
+                          _safeDrop = val;
+                          if (val) {
+                            _requirePod = rules.requirePod;
+                            _requireOtp = rules.requireOtp;
+                          }
+                          _quote = null;
+                        });
+                        _scheduleDraftSync();
+                      },
+                      onSafeDropInstructionChanged: (instr) {
+                        setState(() {
+                          _safeDropInstruction = instr;
+                          _quote = null;
+                        });
+                        _scheduleDraftSync();
+                      },
+                      onScheduleChanged: () {
+                        setState(() => _quote = null);
+                        _scheduleDraftSync();
+                      },
+                    ),
+                    const SizedBox(height: 8),
                     ExpansionTile(
                       tilePadding: EdgeInsets.zero,
                       title: const Text(
@@ -2286,6 +3168,7 @@ class _CloudOrderFormState extends State<CloudOrderForm> {
                                       setState(() {
                                         _extraStops[i].point = place.point;
                                         _focusedMapPoint = place.point;
+                                        _optimizedRoadMeters = null;
                                         _quote = null;
                                         _error = null;
                                       });
@@ -2326,6 +3209,7 @@ class _CloudOrderFormState extends State<CloudOrderForm> {
                                   : () {
                                       setState(() {
                                         _addStop();
+                                        _optimizedRoadMeters = null;
                                         _quote = null;
                                       });
                                       _scheduleDraftSync();

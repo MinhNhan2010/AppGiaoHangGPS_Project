@@ -20,6 +20,7 @@ import '../widgets/cloud_session_boundary.dart';
 import '../widgets/driver_cloud_wallet_panel.dart';
 import '../widgets/driver_dispatch_cockpit.dart';
 import '../widgets/ghst_button_icon.dart';
+import '../widgets/ghst_community_and_order_chat_bubble.dart';
 import '../widgets/merchant_cloud_panels.dart';
 import '../widgets/studio_user_auth_frame.dart';
 import 'admin_portal_screen.dart';
@@ -716,7 +717,12 @@ class _MarketplaceScreenState extends State<MarketplaceScreen>
         context,
         _session,
         initialTab: tab,
-        onOpenCatalog: () => _go(GhstUserSection.food),
+        onOpenCatalog: GhstFeatures.commerceEnabled
+            ? () => _go(GhstUserSection.food)
+            : null,
+        onCreateShippingOrder: _session.canCreateShippingOrder
+            ? () => _createOrder({})
+            : null,
       ),
       onAddressChanged: (address) {
         if (mounted && _address != address) setState(() => _address = address);
@@ -887,7 +893,12 @@ class _MarketplaceScreenState extends State<MarketplaceScreen>
               onOpenPromo: () => openCloudPromoEvents(
                 context,
                 _session,
-                onOpenCatalog: () => _go(GhstUserSection.food),
+                onOpenCatalog: GhstFeatures.commerceEnabled
+                    ? () => _go(GhstUserSection.food)
+                    : null,
+                onCreateShippingOrder: _session.canCreateShippingOrder
+                    ? () => _createOrder({})
+                    : null,
               ),
               onOpenProfile: () => _go(GhstUserSection.profile),
             ),
@@ -1100,13 +1111,24 @@ class _MarketplaceScreenState extends State<MarketplaceScreen>
         onCreateOrder: () => _createOrder({}),
         onCart: () => openMarketplaceView(context, _session, MarketView.cart),
         onLogout: _session.service.signOut,
-        floatingOverlay:
-            _section == GhstUserSection.aiAssistant || !showAiBubble
+        floatingOverlay: _section == GhstUserSection.aiAssistant
             ? null
-            : GhstAiFloatingBubble(
-                key: ValueKey('$scope:ai-bubble'),
-                controller: aiController,
-                onExpandFullScreen: () => _go(GhstUserSection.aiAssistant),
+            : Stack(
+                fit: StackFit.expand,
+                children: [
+                  GhstDualChatFloatingBubble(
+                    key: ValueKey('$scope:dual-chat-bubble'),
+                    session: _session,
+                    roleMode: roleMode,
+                  ),
+                  if (showAiBubble)
+                    GhstAiFloatingBubble(
+                      key: ValueKey('$scope:ai-bubble'),
+                      controller: aiController,
+                      onExpandFullScreen: () =>
+                          _go(GhstUserSection.aiAssistant),
+                    ),
+                ],
               ),
         child: content,
       ),

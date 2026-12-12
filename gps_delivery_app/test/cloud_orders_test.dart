@@ -232,12 +232,16 @@ void main() {
         await tester.tap(find.text('Chờ nhận'));
         await tester.pumpAndSettle();
         expect(find.textContaining('0912345678'), findsNothing);
+        await tester.ensureVisible(find.text('Nhận chuyến'));
+        await tester.pumpAndSettle();
         await tester.tap(find.text('Nhận chuyến'));
         await tester.pumpAndSettle();
         expect(
           api.calls.where((c) => '${c['path']}'.endsWith('/transition')),
           hasLength(1),
         );
+        await tester.ensureVisible(find.text('Chuyến của tôi'));
+        await tester.pumpAndSettle();
         await tester.tap(find.text('Chuyến của tôi'));
         await tester.pumpAndSettle();
         expect(find.text('Đã nhận chuyến'), findsOneWidget);
@@ -496,10 +500,7 @@ void main() {
         MaterialApp(home: CloudOrdersScreen(service: api, admin: true)),
       );
       await tester.pumpAndSettle();
-      expect(
-        find.text('Tài khoản chưa có quyền quản trị.'),
-        findsOneWidget,
-      );
+      expect(find.text('Tài khoản chưa có quyền quản trị.'), findsOneWidget);
       expect(find.byTooltip('Bảng giá cước'), findsNothing);
       expect(api.calls.any((c) => c['path'] == 'accounts'), isFalse);
       await finish(tester, api);
@@ -519,10 +520,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Operator'), findsOneWidget);
       expect(find.text('Họ và tên'), findsNothing);
-      expect(
-        find.textContaining('Cơ sở dữ liệu cần cập nhật'),
-        findsOneWidget,
-      );
+      expect(find.textContaining('Cơ sở dữ liệu cần cập nhật'), findsOneWidget);
       expect(
         tester
             .widget<IconButton>(
@@ -694,25 +692,22 @@ void main() {
     },
   );
 
-  test(
-    'Command IDs survive retries, are scoped per identity and change for a new order draft',
-    () async {
-      final api = CloudFixture();
-      final draft = await api.startDraft();
-      expect(await api.startDraft(), draft);
-      await api.command('orders', {'draft_id': draft, 'details': 'same-details'});
-      final first = api.calls.last['body']['request_key'];
-      await api.command('orders', {'draft_id': draft, 'details': 'same-details'});
-      expect(api.calls.last['body']['request_key'], first);
-      api.identity = 'another-identity';
-      await api.command('orders', {'draft_id': draft, 'details': 'same-details'});
-      expect(api.calls.last['body']['request_key'], isNot(first));
-      api.identity = '00000000-0000-0000-0000-000000000001';
-      await api.completeDraft(draft);
-      expect(await api.startDraft(), isNot(draft));
-      await api.changes.close();
-    },
-  );
+  test('Command IDs survive retries, are scoped per identity and change for a new order draft', () async {
+    final api = CloudFixture();
+    final draft = await api.startDraft();
+    expect(await api.startDraft(), draft);
+    await api.command('orders', {'draft_id': draft, 'details': 'same-details'});
+    final first = api.calls.last['body']['request_key'];
+    await api.command('orders', {'draft_id': draft, 'details': 'same-details'});
+    expect(api.calls.last['body']['request_key'], first);
+    api.identity = 'another-identity';
+    await api.command('orders', {'draft_id': draft, 'details': 'same-details'});
+    expect(api.calls.last['body']['request_key'], isNot(first));
+    api.identity = '00000000-0000-0000-0000-000000000001';
+    await api.completeDraft(draft);
+    expect(await api.startDraft(), isNot(draft));
+    await api.changes.close();
+  });
 
   test(
     'Retries after an upgrade reuse the previously persisted command key',
@@ -786,7 +781,9 @@ void main() {
       }
       await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.widgetWithText(FilledButton, 'Lấy báo giá'));
+      await tester.ensureVisible(
+        find.widgetWithText(FilledButton, 'Lấy báo giá'),
+      );
       await tester.pumpAndSettle();
       await tester.tap(find.text('Lấy báo giá'));
       await tester.pumpAndSettle();
@@ -810,7 +807,9 @@ void main() {
           .onTapGeoPoint!(const GeoPoint(latitude: 10.78, longitude: 106.71));
       await tester.pumpAndSettle();
 
-      await tester.ensureVisible(find.widgetWithText(FilledButton, 'Lấy báo giá'));
+      await tester.ensureVisible(
+        find.widgetWithText(FilledButton, 'Lấy báo giá'),
+      );
       await tester.pumpAndSettle();
       await tester.tap(find.text('Lấy báo giá'));
       await tester.pumpAndSettle();
@@ -868,8 +867,7 @@ void main() {
                     'places': [
                       {
                         'title': 'Landmark 81',
-                        'address':
-                            'Vinhomes Central Park, Bình Thạnh, TP.HCM',
+                        'address': 'Vinhomes Central Park, Bình Thạnh, TP.HCM',
                         'latitude': 10.795,
                         'longitude': 106.7218,
                       },
@@ -902,16 +900,13 @@ void main() {
             find.byKey(const ValueKey('cloud-order-google-map')),
           )
           .onTapGeoPoint!(
-            const GeoPoint(latitude: 10.7725, longitude: 106.698),
-          );
+        const GeoPoint(latitude: 10.7725, longitude: 106.698),
+      );
       await tester.pumpAndSettle();
       final pickupField = tester.widget<TextFormField>(
         find.widgetWithText(TextFormField, 'Địa chỉ lấy hàng'),
       );
-      expect(
-        pickupField.controller!.text,
-        'Chợ Bến Thành, Quận 1, TP.HCM',
-      );
+      expect(pickupField.controller!.text, 'Chợ Bến Thành, Quận 1, TP.HCM');
 
       final dropoffFinder = find.widgetWithText(
         TextFormField,
@@ -947,7 +942,9 @@ void main() {
       }
       await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.widgetWithText(FilledButton, 'Lấy báo giá'));
+      await tester.ensureVisible(
+        find.widgetWithText(FilledButton, 'Lấy báo giá'),
+      );
       await tester.pumpAndSettle();
       await tester.tap(find.text('Lấy báo giá'));
       await tester.pumpAndSettle();
@@ -1021,9 +1018,7 @@ void main() {
       expect(transitionCall['body']['version'], 5);
       expect(find.text('Xác nhận thu tiền mặt'), findsNothing);
       expect(
-        find.text(
-          'Người gửi trả phí · Đã thu tiền mặt cước · Đã thu hộ COD',
-        ),
+        find.text('Người gửi trả phí · Đã thu tiền mặt cước · Đã thu hộ COD'),
         findsOneWidget,
       );
       await finish(tester, driverApi);
@@ -1043,9 +1038,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Thanh toán cước'), findsNothing);
       expect(
-        find.text(
-          'Người gửi trả phí · Đã thu tiền mặt cước · Đã thu hộ COD',
-        ),
+        find.text('Người gửi trả phí · Đã thu tiền mặt cước · Đã thu hộ COD'),
         findsOneWidget,
       );
       await finish(tester, customerApi);

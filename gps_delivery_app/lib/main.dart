@@ -1,3 +1,5 @@
+import 'dart:ui' show PointerDeviceKind;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -20,6 +22,7 @@ import 'presentation/screens/admin_portal_screen.dart';
 import 'presentation/screens/legacy_admin_portal_screen.dart';
 import 'presentation/screens/public_order_tracking_screen.dart';
 import 'presentation/screens/cloud_orders_screen.dart';
+import 'presentation/screens/ghst_promo_landing_screen.dart';
 import 'presentation/screens/marketplace_screen.dart';
 import 'presentation/screens/shared_tracking_screen.dart';
 
@@ -142,6 +145,8 @@ class _GpsDeliveryAppState extends State<GpsDeliveryApp> {
       '/legacy-admin',
       '/legacy',
       '/cloud',
+      '/promo',
+      '/gioi-thieu',
     ]) {
       if (path == exact ||
           path == '$exact/' ||
@@ -179,89 +184,118 @@ class _GpsDeliveryAppState extends State<GpsDeliveryApp> {
           child: MaterialApp(
             title: 'GHST - Giao Hàng Siêu Tốc Đa Nền Tảng',
             debugShowCheckedModeBanner: false,
+            scrollBehavior: const _GhstScrollBehavior(),
             theme: AppTheme.lightTheme,
             darkTheme: AppTheme.darkTheme,
             themeMode: _themeController.themeMode,
             initialRoute: widget.initialRoute ?? _resolveBrowserInitialRoute(),
-        onGenerateInitialRoutes: (name) => [
-          MaterialPageRoute<void>(
-            settings: RouteSettings(name: name),
-            builder: (_) {
-              if (name == '/admin') {
-                return AdminPortalScreen(session: _cloudSession);
-              }
-              if (name == '/legacy-admin') {
-                return const LegacyAdminPortalScreen();
-              }
-              if (name == '/share' || name.startsWith('/share?')) {
-                return SharedTrackingScreen(
-                  token: Uri.parse(name).queryParameters['token'] ?? '',
-                  cloudService: _cloudSession.service,
-                );
-              }
-              if (name == '/track' || name.startsWith('/track?')) {
-                return PublicOrderTrackingScreen(
-                  initialQuery:
-                      PublicOrderTrackingScreen.extractQueryFromRouteName(name),
-                  cloudService: _cloudSession.service,
-                );
-              }
-              if (name == '/cloud') {
-                return MarketplaceScreen(
-                  session: _cloudSession,
-                  initialShipping: true,
-                );
-              }
-              if (name == '/cloud-admin') {
-                return CloudOrdersScreen(session: _cloudSession, admin: true);
-              }
-              if (name == '/legacy') return const ArchitectureDashboardScreen();
-              return MarketplaceScreen(session: _cloudSession);
+            onGenerateInitialRoutes: (name) => [
+              MaterialPageRoute<void>(
+                settings: RouteSettings(name: name),
+                builder: (_) {
+                  if (name == '/admin') {
+                    return AdminPortalScreen(session: _cloudSession);
+                  }
+                  if (name == '/legacy-admin') {
+                    return const LegacyAdminPortalScreen();
+                  }
+                  if (name == '/promo' || name == '/gioi-thieu') {
+                    return const GhstPromoLandingScreen();
+                  }
+                  if (name == '/share' || name.startsWith('/share?')) {
+                    return SharedTrackingScreen(
+                      token: Uri.parse(name).queryParameters['token'] ?? '',
+                      cloudService: _cloudSession.service,
+                    );
+                  }
+                  if (name == '/track' || name.startsWith('/track?')) {
+                    return PublicOrderTrackingScreen(
+                      initialQuery:
+                          PublicOrderTrackingScreen.extractQueryFromRouteName(
+                            name,
+                          ),
+                      cloudService: _cloudSession.service,
+                    );
+                  }
+                  if (name == '/cloud') {
+                    return MarketplaceScreen(
+                      session: _cloudSession,
+                      initialShipping: true,
+                    );
+                  }
+                  if (name == '/cloud-admin') {
+                    return CloudOrdersScreen(
+                      session: _cloudSession,
+                      admin: true,
+                    );
+                  }
+                  if (name == '/legacy') {
+                    return const ArchitectureDashboardScreen();
+                  }
+                  return MarketplaceScreen(session: _cloudSession);
+                },
+              ),
+            ],
+            routes: {
+              '/share': (_) =>
+                  SharedTrackingScreen(cloudService: _cloudSession.service),
+              '/': (_) => MarketplaceScreen(session: _cloudSession),
+              '/promo': (_) => const GhstPromoLandingScreen(),
+              '/gioi-thieu': (_) => const GhstPromoLandingScreen(),
+              '/legacy': (_) => const ArchitectureDashboardScreen(),
+              '/legacy-admin': (_) => const LegacyAdminPortalScreen(),
+              '/admin': (_) => AdminPortalScreen(session: _cloudSession),
+              '/cloud': (_) => MarketplaceScreen(
+                session: _cloudSession,
+                initialShipping: true,
+              ),
+              '/cloud-admin': (_) =>
+                  CloudOrdersScreen(session: _cloudSession, admin: true),
+              '/track': (_) => PublicOrderTrackingScreen(
+                cloudService: _cloudSession.service,
+              ),
             },
-          ),
-        ],
-        routes: {
-          '/share': (_) =>
-              SharedTrackingScreen(cloudService: _cloudSession.service),
-          '/': (_) => MarketplaceScreen(session: _cloudSession),
-          '/legacy': (_) => const ArchitectureDashboardScreen(),
-          '/legacy-admin': (_) => const LegacyAdminPortalScreen(),
-          '/admin': (_) => AdminPortalScreen(session: _cloudSession),
-          '/cloud': (_) =>
-              MarketplaceScreen(session: _cloudSession, initialShipping: true),
-          '/cloud-admin': (_) =>
-              CloudOrdersScreen(session: _cloudSession, admin: true),
-          '/track': (_) =>
-              PublicOrderTrackingScreen(cloudService: _cloudSession.service),
-        },
-        onGenerateRoute: (settings) {
-          final routeName = settings.name ?? '';
-          if (routeName == '/share' || routeName.startsWith('/share?')) {
-            return MaterialPageRoute<void>(
-              settings: settings,
-              builder: (_) => SharedTrackingScreen(
-                token: Uri.parse(routeName).queryParameters['token'] ?? '',
-                cloudService: _cloudSession.service,
-              ),
-            );
-          }
-          if (routeName == '/track' || routeName.startsWith('/track?')) {
-            return MaterialPageRoute<void>(
-              settings: settings,
-              builder: (_) => PublicOrderTrackingScreen(
-                initialQuery:
-                    PublicOrderTrackingScreen.extractQueryFromRouteName(
-                      routeName,
-                    ),
-                cloudService: _cloudSession.service,
-              ),
-            );
-          }
-          return null;
-        },
+            onGenerateRoute: (settings) {
+              final routeName = settings.name ?? '';
+              if (routeName == '/share' || routeName.startsWith('/share?')) {
+                return MaterialPageRoute<void>(
+                  settings: settings,
+                  builder: (_) => SharedTrackingScreen(
+                    token: Uri.parse(routeName).queryParameters['token'] ?? '',
+                    cloudService: _cloudSession.service,
+                  ),
+                );
+              }
+              if (routeName == '/track' || routeName.startsWith('/track?')) {
+                return MaterialPageRoute<void>(
+                  settings: settings,
+                  builder: (_) => PublicOrderTrackingScreen(
+                    initialQuery:
+                        PublicOrderTrackingScreen.extractQueryFromRouteName(
+                          routeName,
+                        ),
+                    cloudService: _cloudSession.service,
+                  ),
+                );
+              }
+              return null;
+            },
           ),
         ),
       ),
     );
   }
+}
+
+class _GhstScrollBehavior extends MaterialScrollBehavior {
+  const _GhstScrollBehavior();
+
+  @override
+  Set<PointerDeviceKind> get dragDevices => const {
+    PointerDeviceKind.touch,
+    PointerDeviceKind.mouse,
+    PointerDeviceKind.trackpad,
+    PointerDeviceKind.stylus,
+    PointerDeviceKind.unknown,
+  };
 }

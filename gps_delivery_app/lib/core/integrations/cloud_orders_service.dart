@@ -217,6 +217,16 @@ class CloudOrdersService {
     Map<String, dynamic> payload = const {},
   ]) => request('order-live/$action', body: payload);
 
+  Future<Map<String, dynamic>> communityChat(
+    String action, [
+    Map<String, dynamic> payload = const {},
+  ]) => request('community/$action', body: payload);
+
+  Future<Map<String, dynamic>> simulatedOrderQrPay(
+    String action, [
+    Map<String, dynamic> payload = const {},
+  ]) => request('simulated-qr-pay/$action', body: payload);
+
   Future<Map<String, dynamic>> merchant(
     String action, [
     Map<String, dynamic> payload = const {},

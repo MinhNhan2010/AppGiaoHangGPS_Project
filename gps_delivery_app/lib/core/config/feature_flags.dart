@@ -14,4 +14,12 @@ class GhstFeatures {
   /// Mutable only so widget tests that cover the legacy commerce flows can
   /// opt back in; production code must treat it as read-only.
   static bool commerceEnabled = const bool.fromEnvironment('GHST_COMMERCE');
+
+  /// Whether the Entertainment & Rewards Hub (Daily Check-in, Order Missions,
+  /// Lucky Spin Wheel, Mystery Blind Box & Coin/Voucher Vault) is visible in
+  /// GPS Delivery mode so customers can earn Coins for up to 20% off shipping.
+  static bool promoHubEnabled = const bool.fromEnvironment(
+    'GHST_PROMO_HUB',
+    defaultValue: true,
+  );
 }

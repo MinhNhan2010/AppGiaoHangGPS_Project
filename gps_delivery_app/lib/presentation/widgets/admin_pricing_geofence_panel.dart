@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../core/gps/smart_operations_suite_engine.dart';
 import '../../core/integrations/cloud_account_session.dart';
 import '../../core/integrations/cloud_session_lease.dart';
 import '../../core/network/public_json_api.dart';
@@ -9,6 +10,8 @@ import '../../core/theme/admin_studio_theme.dart';
 import '../../core/utils/currency_formatter.dart';
 import '../../data/models/app_state_records.dart';
 import '../../domain/entities/geo_point.dart';
+import 'admin_next_gen_panels.dart';
+import 'admin_smart_ops_panels.dart';
 import 'animated_3d_ui_icons.dart';
 import 'ghst_button_icon.dart';
 import 'system_state_screens.dart';
@@ -71,6 +74,8 @@ class _AdminPricingGeofencePanelState extends State<AdminPricingGeofencePanel> {
   bool _busy = false;
   String? _error;
   String? _notice;
+  List<Map<String, dynamic>> _liveOrders = const [];
+  int _onlineDriversCount = 2;
 
   bool get _isAutomatedTestBinding {
     final bindingType = WidgetsBinding.instance.runtimeType.toString();
@@ -192,7 +197,22 @@ class _AdminPricingGeofencePanelState extends State<AdminPricingGeofencePanel> {
     });
     try {
       final res = await widget.session.service.adminPricing('get');
+      List<Map<String, dynamic>> rawOrders = const [];
+      try {
+        final ordersRes = await widget.session.service.request('orders');
+        rawOrders = ((ordersRes['orders'] as List?) ?? const [])
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+      } catch (_) {}
       if (!mounted || !widget.lease.valid) return;
+      final activeDrivers = rawOrders
+          .map((o) => '${o['driver_id'] ?? ''}'.trim())
+          .where((id) => id.isNotEmpty)
+          .toSet()
+          .length;
+      _liveOrders = rawOrders;
+      if (activeDrivers > 0) _onlineDriversCount = activeDrivers;
       _applyState(res);
     } catch (e) {
       if (!mounted || widget.lease.handleAccessFailure(e)) return;
@@ -548,6 +568,48 @@ class _AdminPricingGeofencePanelState extends State<AdminPricingGeofencePanel> {
         const SizedBox(height: 16),
 
         // 1. Global Surge & Weather Controls
+        Builder(
+          builder: (context) {
+            final surge = DynamicSurgeEngine.evaluate(
+              orders: _liveOrders,
+              onlineDriversCount: _onlineDriversCount,
+              geofences: _geofences,
+            );
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  AdminDynamicSurgeCard(
+                    assessment: surge,
+                    onApplyRecommendedBps: (bps) {
+                      setState(() => _selectedPeakBps = bps);
+                      final enable = bps > 10000;
+                      _callPricingAction(
+                        'toggle_surge',
+                        {
+                          'peak_enabled': enable,
+                          'peak_multiplier_bps': bps,
+                        },
+                        notice: enable
+                            ? 'Đã tự động áp dụng phụ phí ${(bps / 10000.0).toStringAsFixed(1)}x theo nhu cầu cung cầu.'
+                            : 'Cung cầu cân bằng, đã đưa hệ số giờ cao điểm về 1.0x.',
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  AdminPricingWhatIfCard(
+                    orders: _liveOrders,
+                    currentBaseFeeVnd:
+                        (_basePricing['base_fee'] as num? ?? 25000).toInt(),
+                    currentPerKmVnd:
+                        (_basePricing['per_km'] as num? ?? 5000).toInt(),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
         AdminNeoBox(
           padding: const EdgeInsets.all(18),
           child: Column(

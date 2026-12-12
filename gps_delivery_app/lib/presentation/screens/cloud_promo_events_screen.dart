@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/config/feature_flags.dart';
 import '../../core/integrations/cloud_account_session.dart';
 import '../../core/integrations/cloud_session_lease.dart';
 import '../../core/integrations/delivery_api_client.dart';
@@ -23,6 +24,7 @@ Future<void> openCloudPromoEvents(
   CloudAccountSession session, {
   int initialTab = 0,
   VoidCallback? onOpenCatalog,
+  VoidCallback? onCreateShippingOrder,
 }) => Navigator.of(context).push(
   MaterialPageRoute<void>(
     builder: (_) => CloudSessionBoundary(
@@ -32,6 +34,7 @@ Future<void> openCloudPromoEvents(
         lease: lease,
         initialTab: initialTab,
         onOpenCatalog: onOpenCatalog,
+        onCreateShippingOrder: onCreateShippingOrder,
       ),
     ),
   ),
@@ -44,12 +47,14 @@ class CloudPromoEventsScreen extends StatefulWidget {
     required this.lease,
     this.initialTab = 0,
     this.onOpenCatalog,
+    this.onCreateShippingOrder,
   });
 
   final CloudAccountSession session;
   final CloudSessionLease lease;
   final int initialTab;
   final VoidCallback? onOpenCatalog;
+  final VoidCallback? onCreateShippingOrder;
 
   @override
   State<CloudPromoEventsScreen> createState() => _CloudPromoEventsScreenState();
@@ -202,9 +207,8 @@ class _CloudPromoEventsScreenState extends State<CloudPromoEventsScreen>
           : 'Không xử lý được thao tác sự kiện.';
       setState(() => _busy = false);
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(msg)));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(msg)));
       }
     }
   }
@@ -273,9 +277,8 @@ class _CloudPromoEventsScreenState extends State<CloudPromoEventsScreen>
           : 'Không quay thưởng được lúc này.';
       setState(() => _busy = false);
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(msg)));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(msg)));
       }
     }
   }
@@ -331,9 +334,8 @@ class _CloudPromoEventsScreenState extends State<CloudPromoEventsScreen>
         _openingBoxIndex = null;
       });
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(msg)));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(msg)));
       }
     }
   }
@@ -482,7 +484,10 @@ class _CloudPromoEventsScreenState extends State<CloudPromoEventsScreen>
                           ),
                           OutlinedButton.icon(
                             onPressed: () => _copyVoucherAndShop(voucherCode),
-                            icon: const GhstButtonIcon.glyph(GhstActionKind.copy, size: 16),
+                            icon: const GhstButtonIcon.glyph(
+                              GhstActionKind.copy,
+                              size: 16,
+                            ),
 
                             label: const Text('Sao chép'),
                           ),
@@ -504,12 +509,18 @@ class _CloudPromoEventsScreenState extends State<CloudPromoEventsScreen>
                             Navigator.pop(dialogCtx);
                             _copyVoucherAndShop(voucherCode, goShop: true);
                           },
-                          icon: const GhstButtonIcon(Icons.storefront_outlined, size: 16),
+                          icon: const GhstButtonIcon(
+                            Icons.storefront_outlined,
+                            size: 16,
+                          ),
                           label: const Text('Dùng đặt món ngay'),
                         ),
                       FilledButton.icon(
                         onPressed: () => Navigator.pop(dialogCtx),
-                        icon: const GhstButtonIcon.glyph(GhstActionKind.checkCircle, size: 16),
+                        icon: const GhstButtonIcon.glyph(
+                          GhstActionKind.checkCircle,
+                          size: 16,
+                        ),
 
                         label: const Text('Tuyệt vời'),
                       ),
@@ -789,114 +800,156 @@ class _CloudPromoEventsScreenState extends State<CloudPromoEventsScreen>
                     ],
                   ),
                 ),
-                const SizedBox(height: 14),
-                _neoCard(
-                  accentGlow: tokens.rose.glow,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Row(
-                        children: [
-                          GhstButtonIcon(
-                            Icons.flash_on_rounded,
-                            color: tokens.rose.icon,
-                            size: 20,
-                          ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              'Khung giờ Flash Sale đang mở',
-                              style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w900,
-                                color: tokens.ink,
+                if (GhstFeatures.commerceEnabled) ...[
+                  const SizedBox(height: 14),
+                  _neoCard(
+                    accentGlow: tokens.rose.glow,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            GhstButtonIcon(
+                              Icons.flash_on_rounded,
+                              color: tokens.rose.icon,
+                              size: 20,
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                'Khung giờ Flash Sale đang mở',
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w900,
+                                  color: tokens.ink,
+                                ),
                               ),
                             ),
-                          ),
-                          if (widget.onOpenCatalog != null)
-                            TextButton.icon(
-                              onPressed: () {
-                                Navigator.of(context).pop();
-                                widget.onOpenCatalog!();
-                              },
-                              icon: const GhstButtonIcon.glyph(GhstActionKind.food, size: 16),
-
-                              label: const Text('Vào quán ăn'),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      if (flashSales.isEmpty)
-                        Text(
-                          'Hiện chưa có khung giờ Flash Sale nào đang diễn ra.',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            color: tokens.inkSecondary,
-                          ),
-                        )
-                      else
-                        for (final fs in flashSales) ...[
-                          Container(
-                            margin: const EdgeInsets.only(bottom: 8),
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: tokens.cardSubtle,
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: tokens.border),
-                            ),
-                            child: Wrap(
-                              spacing: 10,
-                              runSpacing: 8,
-                              alignment: WrapAlignment.spaceBetween,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                ConstrainedBox(
-                                  constraints: const BoxConstraints(
-                                    maxWidth: 520,
-                                  ),
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        '${fs['product_name']} • ${fs['shop_name']}',
-                                        style: TextStyle(
-                                          fontWeight: FontWeight.w900,
-                                          fontSize: 13.5,
-                                          color: tokens.ink,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        'Giá Flash Sale: ${CurrencyFormatter.formatVnd(((fs['sale_price'] as num?) ?? 0).toDouble())} '
-                                        '· Giá gốc ${CurrencyFormatter.formatVnd(((fs['original_price'] as num?) ?? 0).toDouble())} · '
-                                        'Đã bán ${fs['sold_stock']}/${fs['allocated_stock']}',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          color: tokens.rose.foreground,
-                                          fontWeight: FontWeight.w800,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
+                            if (widget.onOpenCatalog != null)
+                              TextButton.icon(
+                                onPressed: () {
+                                  Navigator.of(context).pop();
+                                  widget.onOpenCatalog!();
+                                },
+                                icon: const GhstButtonIcon.glyph(
+                                  GhstActionKind.food,
+                                  size: 16,
                                 ),
-                                if (widget.onOpenCatalog != null)
-                                  FilledButton.tonalIcon(
-                                    onPressed: () {
-                                      Navigator.of(context).pop();
-                                      widget.onOpenCatalog!();
-                                    },
-                                    icon: const GhstButtonIcon.glyph(GhstActionKind.voucher, size: 16),
-
-                                    label: const Text('Săn ngay'),
+                                label: const Text('Vào quán ăn'),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        if (flashSales.isEmpty)
+                          Text(
+                            'Hiện chưa có khung giờ Flash Sale nào đang diễn ra.',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: tokens.inkSecondary,
+                            ),
+                          )
+                        else
+                          for (final fs in flashSales) ...[
+                            Container(
+                              margin: const EdgeInsets.only(bottom: 8),
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: tokens.cardSubtle,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: tokens.border),
+                              ),
+                              child: Wrap(
+                                spacing: 10,
+                                runSpacing: 8,
+                                alignment: WrapAlignment.spaceBetween,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  ConstrainedBox(
+                                    constraints: const BoxConstraints(
+                                      maxWidth: 520,
+                                    ),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          '${fs['product_name']} • ${fs['shop_name']}',
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.w900,
+                                            fontSize: 13.5,
+                                            color: tokens.ink,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          'Giá Flash Sale: ${CurrencyFormatter.formatVnd(((fs['sale_price'] as num?) ?? 0).toDouble())} '
+                                          '· Giá gốc ${CurrencyFormatter.formatVnd(((fs['original_price'] as num?) ?? 0).toDouble())} · '
+                                          'Đã bán ${fs['sold_stock']}/${fs['allocated_stock']}',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            color: tokens.rose.foreground,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
-                              ],
+                                  if (widget.onOpenCatalog != null)
+                                    FilledButton.tonalIcon(
+                                      onPressed: () {
+                                        Navigator.of(context).pop();
+                                        widget.onOpenCatalog!();
+                                      },
+                                      icon: const GhstButtonIcon.glyph(
+                                        GhstActionKind.voucher,
+                                        size: 16,
+                                      ),
+                                      label: const Text('Săn ngay'),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ],
+                      ],
+                    ),
+                  ),
+                ] else if (widget.onCreateShippingOrder != null) ...[
+                  const SizedBox(height: 14),
+                  _neoCard(
+                    accentGlow: tokens.emerald.glow,
+                    child: Wrap(
+                      key: const ValueKey('promo-use-coins-shipping-cta'),
+                      spacing: 12,
+                      runSpacing: 8,
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 560),
+                          child: Text(
+                            'Dùng Xu tích lũy từ Điểm danh, Nhiệm vụ, Vòng xoay & Hộp mù để giảm trực tiếp tới 20% cước vận chuyển.',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: tokens.emerald.foreground,
                             ),
                           ),
-                        ],
-                    ],
+                        ),
+                        FilledButton.icon(
+                          onPressed: () {
+                            Navigator.of(context).pop();
+                            widget.onCreateShippingOrder!();
+                          },
+                          icon: const GhstButtonIcon(
+                            Icons.local_shipping_outlined,
+                            size: 16,
+                          ),
+                          label: const Text('Đặt đơn dùng Xu ngay'),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
+                ],
                 const SizedBox(height: 14),
                 _neoCard(
                   accentGlow: tokens.violet.glow,
@@ -994,11 +1047,14 @@ class _CloudPromoEventsScreenState extends State<CloudPromoEventsScreen>
                                         : () => _mutate('claim_mission', {
                                             'mission_id': '${m['id']}',
                                           }),
-                                    icon: GhstButtonIcon.forLabel(m['claimed'] == true
+                                    icon: GhstButtonIcon.forLabel(
+                                      m['claimed'] == true
                                           ? 'Đã nhận'
                                           : m['claimable'] == true
                                           ? 'Nhận thưởng'
-                                          : 'Chưa đạt', size: 16),
+                                          : 'Chưa đạt',
+                                      size: 16,
+                                    ),
 
                                     label: Text(
                                       m['claimed'] == true
@@ -1135,10 +1191,7 @@ class _CloudPromoEventsScreenState extends State<CloudPromoEventsScreen>
                 Text(
                   'Quà tặng và mã giảm giá cộng tự động vào tài khoản • Đã quay ${_wallet['total_spins'] ?? 0} lượt',
                   textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: tokens.inkSecondary,
-                  ),
+                  style: TextStyle(fontSize: 12, color: tokens.inkSecondary),
                 ),
                 const SizedBox(height: 18),
                 LayoutBuilder(
@@ -1238,7 +1291,10 @@ class _CloudPromoEventsScreenState extends State<CloudPromoEventsScreen>
                     if (_spinTickets == 0)
                       OutlinedButton.icon(
                         onPressed: () => _tabController.animateTo(0),
-                        icon: const GhstButtonIcon.glyph(GhstActionKind.wallet, size: 16),
+                        icon: const GhstButtonIcon.glyph(
+                          GhstActionKind.wallet,
+                          size: 16,
+                        ),
 
                         label: const Text('Tới Điểm danh / Đổi Xu'),
                       ),
@@ -1626,7 +1682,10 @@ class _CloudPromoEventsScreenState extends State<CloudPromoEventsScreen>
                                     OutlinedButton.icon(
                                       onPressed: () =>
                                           _copyVoucherAndShop('${v['code']}'),
-                                      icon: const GhstButtonIcon.glyph(GhstActionKind.copy, size: 16),
+                                      icon: const GhstButtonIcon.glyph(
+                                        GhstActionKind.copy,
+                                        size: 16,
+                                      ),
 
                                       label: const Text('Sao chép'),
                                     ),
@@ -1636,7 +1695,10 @@ class _CloudPromoEventsScreenState extends State<CloudPromoEventsScreen>
                                           '${v['code']}',
                                           goShop: true,
                                         ),
-                                        icon: const GhstButtonIcon.glyph(GhstActionKind.voucher, size: 16),
+                                        icon: const GhstButtonIcon.glyph(
+                                          GhstActionKind.voucher,
+                                          size: 16,
+                                        ),
 
                                         label: const Text('Dùng ngay'),
                                       ),
@@ -1695,7 +1757,10 @@ class _CloudPromoEventsScreenState extends State<CloudPromoEventsScreen>
                                     onPressed: () => _copyVoucherAndShop(
                                       '${h['voucher_code']}',
                                     ),
-                                    icon: const GhstButtonIcon.glyph(GhstActionKind.copy, size: 16),
+                                    icon: const GhstButtonIcon.glyph(
+                                      GhstActionKind.copy,
+                                      size: 16,
+                                    ),
 
                                     label: const Text('Chép mã'),
                                   )
@@ -1774,11 +1839,15 @@ class _CloudPromoEventsScreenState extends State<CloudPromoEventsScreen>
             fontWeight: FontWeight.w600,
             fontSize: 12.5,
           ),
-          tabs: const [
-            Tab(text: 'Điểm danh & Săn Deal'),
-            Tab(text: 'Vòng Xoay'),
-            Tab(text: 'Hộp Mù'),
-            Tab(text: 'Kho Voucher'),
+          tabs: [
+            Tab(
+              text: GhstFeatures.commerceEnabled
+                  ? 'Điểm danh & Săn Deal'
+                  : 'Điểm danh & Nhiệm vụ',
+            ),
+            const Tab(text: 'Vòng Xoay'),
+            const Tab(text: 'Hộp Mù'),
+            const Tab(text: 'Kho Voucher'),
           ],
         ),
       ),

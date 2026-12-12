@@ -338,7 +338,50 @@ test('Customer AI chatbot uses backend API URL and API key for OpenAI-compatible
         return json({ account: { full_name: 'Nguyễn Văn A', coin_balance: 2500, approved_roles: [] } });
       }
       if (u.pathname === '/rest/v1/rpc/delivery_cloud_list') {
-        return json({ orders: [{ tracking_code: 'CL-AI-001', status: 'inTransit', shipping_fee: 28000, cod_amount: 150000, details: { service_type: 'express', pickup_address: '12 Nguyễn Huệ', dropoff_address: '20 Lê Lợi' }, otp_code: '999999' }] });
+        return json({
+          orders: [
+            {
+              id: '10000000-0000-4000-8000-000000000001',
+              tracking_code: 'CL-AI-001',
+              status: 'inTransit',
+              shipping_fee: 28000,
+              cod_amount: 150000,
+              details: {
+                service_type: 'express',
+                vehicle_type: 'motorbike',
+                pickup_address: '12 Nguyễn Huệ',
+                dropoff_address: '20 Lê Lợi',
+              },
+              otp_code: '999999',
+            },
+          ],
+        });
+      }
+      if (u.pathname === '/rest/v1/rpc/delivery_cloud_order_live') {
+        return json({
+          driver_profile: { full_name: 'Tài xế Minh', masked_phone: '090***6789', vehicle_type: 'motorbike' },
+          driver_location: { latitude: 10.775, longitude: 106.702 },
+          updated_at: '2026-11-26T03:45:00Z',
+        });
+      }
+      if (u.pathname === '/rest/v1/rpc/delivery_driver_community') {
+        const rpcArgs = JSON.parse(options.body || '{}');
+        if (rpcArgs.p_action === 'list') return json({ messages: [] });
+        return json({ message: { id: 'cm-1', author_name: 'Nguyễn Văn A', author_role: 'driver', topic: rpcArgs.p_payload?.topic || 'general', body: rpcArgs.p_payload?.body || '', pinned: false } });
+      }
+      if (u.pathname === '/rest/v1/rpc/delivery_simulated_order_qr_pay') {
+        const rpcArgs = JSON.parse(options.body || '{}');
+        if (rpcArgs.p_action === 'status') return json({ ok: true, receipts: [] });
+        return json({
+          ok: true,
+          payment_status: 'PAID',
+          cash_collected_cod: 120000,
+          receipt: {
+            id: 'sq-1',
+            scope: rpcArgs.p_payload?.scope || 'bundle',
+            tx_reference: 'SIM-QR-TEST',
+          },
+        });
       }
       if (u.pathname === '/rest/v1/rpc/delivery_marketplace') {
         return json({ orders: [] });
@@ -384,7 +427,43 @@ test('Customer AI chatbot uses backend API URL and API key for OpenAI-compatible
   assert.equal(capturedAiRequest.body.model, 'gpt-4o-mini');
   assert.equal(capturedAiRequest.body.max_tokens, 2048);
   assert.match(capturedAiRequest.body.messages[0].content, /CL-AI-001/);
+  assert.match(capturedAiRequest.body.messages[0].content, /latest_shipping_order/);
   assert.equal(capturedAiRequest.body.messages[0].content.includes('999999'), false);
+
+  const lookupRes = await app.post('/cloud/ai-chat', {
+    messages: [{ role: 'user', content: 'Kiểm tra giúp tôi đơn CL-AI-001 và CL-MISSING-999' }],
+  });
+  assert.equal(lookupRes.status, 200);
+  const lookupSystem = capturedAiRequest.body.messages[0].content;
+  assert.match(lookupSystem, /Tài xế Minh/);
+  assert.match(lookupSystem, /CL-MISSING-999/);
+  assert.match(lookupSystem, /queried_tracking_codes_not_found/);
+  assert.equal(lookupSystem.includes('999999'), false);
+
+  const communityListRes = await app.post('/cloud/community/list', { topic: 'traffic' });
+  assert.equal(communityListRes.status, 200);
+  assert.equal(Array.isArray((await communityListRes.json()).messages), true);
+
+  const communitySendRes = await app.post('/cloud/community/send', {
+    topic: 'traffic',
+    body: 'Đường Nguyễn Huệ đang ùn tắc nhẹ.',
+  });
+  assert.equal(communitySendRes.status, 200);
+  assert.equal((await communitySendRes.json()).message.body, 'Đường Nguyễn Huệ đang ùn tắc nhẹ.');
+
+  const simQrStatusRes = await app.post('/cloud/simulated-qr-pay/status', {
+    order_id: '00000000-0000-4000-8000-000000000099',
+  });
+  assert.equal(simQrStatusRes.status, 200);
+  assert.equal(Array.isArray((await simQrStatusRes.json()).receipts), true);
+
+  const simQrConfirmRes = await app.post('/cloud/simulated-qr-pay/confirm', {
+    order_id: '00000000-0000-4000-8000-000000000099',
+    scope: 'bundle',
+    amount: 155000,
+  });
+  assert.equal(simQrConfirmRes.status, 200);
+  assert.equal((await simQrConfirmRes.json()).payment_status, 'PAID');
 
   await updateIntegrationConfig({
     GEMINI_BASE_URL: 'https://gate.joingonka.ai/v1/chat/completions',

@@ -859,3 +859,77 @@ AdminFleetOperationsMetrics computeAdminFleetMetrics(
     staleSearchingIds: staleSearchingIds,
   );
 }
+
+/// Customer loyalty tier progression resolved strictly from real completed
+/// cloud delivery orders (`deliveredOrders`).
+class CustomerLoyaltyTier {
+  const CustomerLoyaltyTier({
+    required this.id,
+    required this.label,
+    required this.nextTierLabel,
+    required this.deliveredCount,
+    required this.nextTierTarget,
+    required this.progress,
+    required this.ordersToNextTier,
+    required this.perkSummary,
+  });
+
+  final String id;
+  final String label;
+  final String? nextTierLabel;
+  final int deliveredCount;
+  final int nextTierTarget;
+  final double progress;
+  final int ordersToNextTier;
+  final String perkSummary;
+}
+
+CustomerLoyaltyTier resolveCustomerLoyaltyTier(int deliveredOrders) {
+  final safeDelivered = deliveredOrders < 0 ? 0 : deliveredOrders;
+  if (safeDelivered >= 25) {
+    return CustomerLoyaltyTier(
+      id: 'diamond',
+      label: 'Hạng Kim Cương',
+      nextTierLabel: null,
+      deliveredCount: safeDelivered,
+      nextTierTarget: 25,
+      progress: 1.0,
+      ordersToNextTier: 0,
+      perkSummary: 'Hạng cao nhất · Toàn quyền ưu đãi Xu & Sự kiện',
+    );
+  }
+  if (safeDelivered >= 10) {
+    return CustomerLoyaltyTier(
+      id: 'gold',
+      label: 'Hạng Vàng',
+      nextTierLabel: 'Hạng Kim Cương',
+      deliveredCount: safeDelivered,
+      nextTierTarget: 25,
+      progress: (safeDelivered - 10) / 15.0,
+      ordersToNextTier: 25 - safeDelivered,
+      perkSummary: 'Khách hàng thân thiết · Tối ưu cước bằng Xu 20%',
+    );
+  }
+  if (safeDelivered >= 3) {
+    return CustomerLoyaltyTier(
+      id: 'silver',
+      label: 'Hạng Bạc',
+      nextTierLabel: 'Hạng Vàng',
+      deliveredCount: safeDelivered,
+      nextTierTarget: 10,
+      progress: (safeDelivered - 3) / 7.0,
+      ordersToNextTier: 10 - safeDelivered,
+      perkSummary: 'Ưu tiên tích Xu giao hàng & săn vé Vòng xoay',
+    );
+  }
+  return CustomerLoyaltyTier(
+    id: 'member',
+    label: 'Thành viên Mới',
+    nextTierLabel: 'Hạng Bạc',
+    deliveredCount: safeDelivered,
+    nextTierTarget: 3,
+    progress: safeDelivered / 3.0,
+    ordersToNextTier: 3 - safeDelivered,
+    perkSummary: 'Tích 1% Xu sau mỗi đơn hoàn tất · Đổi Xu giảm tới 20% cước',
+  );
+}

@@ -5,6 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/gps/driver_multi_trip_planner.dart';
+import '../../core/gps/nearest_driver_dispatch_engine.dart';
+import '../../core/gps/next_gen_logistics_suite_engine.dart';
+import '../../core/gps/smart_operations_suite_engine.dart';
 import '../../core/integrations/cloud_orders_service.dart';
 import '../../core/integrations/cloud_account_session.dart';
 import '../../core/integrations/delivery_api_client.dart';
@@ -14,8 +17,12 @@ import '../../core/theme/admin_studio_theme.dart';
 import '../../core/theme/ghst_theme_tokens.dart';
 import '../../core/utils/currency_formatter.dart';
 import '../../core/utils/delivery_order_utilities.dart';
+import '../../core/utils/geo_math.dart';
 import '../../data/datasources/local/app_state_store.dart';
+import '../../domain/entities/geo_point.dart';
 import '../../domain/entities/vehicle_class.dart';
+import '../../domain/enums/order_status.dart';
+import '../../domain/enums/service_type.dart';
 import '../../data/repositories/cloud_orders_repository.dart';
 import '../widgets/animated_3d_ui_icons.dart';
 import '../widgets/cloud_order_form.dart';
@@ -28,8 +35,13 @@ import '../widgets/cloud_membership_panel.dart';
 import '../widgets/cloud_membership_decision_dialog.dart';
 import '../widgets/cloud_session_boundary.dart';
 import '../widgets/cloud_order_labels.dart';
+import '../widgets/customer_next_gen_widgets.dart';
 import '../widgets/delivery_utilities_widgets.dart';
+import '../widgets/driver_next_gen_panels.dart';
+import '../widgets/driver_smart_ops_panels.dart';
 import '../widgets/ghst_button_icon.dart';
+import '../widgets/order_simulated_qr_payment_dialog.dart';
+import '../widgets/system_state_screens.dart';
 import 'cloud_address_book_screen.dart';
 import 'cloud_order_details_screen.dart';
 import 'cloud_pickup_screen.dart';
@@ -93,9 +105,18 @@ class _CloudOrdersScreenState extends State<CloudOrdersScreen>
   int get _schemaVersion => _session.schemaVersion;
   String _statusFilter = '', _accountFilter = '';
   String _vehicleFilter = '';
-  String _queueSort = 'newest';
+  String _freightModeFilter = '';
+  String _queueSort = 'nearest_priority';
   bool _zeroCodOnly = false;
+  double _driverRadarRadiusMeters = 3500.0;
+  bool _showDriverMetricRadius = true;
+  bool _filterByRadarRadius = false;
+  bool _showDriverRadarMap = true;
   bool _exportingCsv = false;
+  bool _goHomeEnabled = false;
+  DriverDestinationPreset _goHomePreset = DriverGoHomeFilter.presets.first;
+  List<CommunityHazardPin> _hazardPins = const [];
+  Set<int> _claimedQuestTargets = const {};
 
   @override
   void initState() {
@@ -114,6 +135,7 @@ class _CloudOrdersScreenState extends State<CloudOrdersScreen>
       _pushWatcher = PushNotificationService.instance.attachWatcher(_session);
     }
     _load();
+    unawaited(_refreshDriverSmartOpsState());
     _poll = Timer.periodic(const Duration(seconds: 20), (_) {
       if (mounted &&
           _foreground &&
@@ -180,6 +202,7 @@ class _CloudOrdersScreenState extends State<CloudOrdersScreen>
         _accountsView = false;
         _search.clear();
         _statusFilter = '';
+        _freightModeFilter = '';
         _accountFilter = '';
         _password.clear();
         _error = _session.error == null ? null : _message(_session.error!);
@@ -331,7 +354,7 @@ class _CloudOrdersScreenState extends State<CloudOrdersScreen>
     if (mounted && _error == null) await _load();
   }
 
-  Future<void> _create() async {
+  Future<void> _create({Map<String, dynamic>? initialDetails}) async {
     final identity = _api.identityScope;
     await Navigator.of(context).push(
       MaterialPageRoute<bool>(
@@ -342,11 +365,29 @@ class _CloudOrdersScreenState extends State<CloudOrdersScreen>
             service: _api,
             merchants: _merchants,
             lease: lease,
+            initialDetails: initialDetails,
           ),
         ),
       ),
     );
     if (mounted && identity == _api.identityScope) await _load();
+  }
+
+  Future<void> _openCustomerLogisticsHub() async {
+    await showDialog<void>(
+      context: context,
+      builder: (_) => CustomerLogisticsHubDialog(
+        userScope: _api.userId,
+        orders: _orders,
+        onLaunchOrderWithDetails: (details) {
+          if (widget.onReorder != null) {
+            widget.onReorder!(details);
+          } else {
+            unawaited(_create(initialDetails: details));
+          }
+        },
+      ),
+    );
   }
 
   Future<void> _profile() async {
@@ -825,6 +866,96 @@ class _CloudOrdersScreenState extends State<CloudOrdersScreen>
     onSaved: () => unawaited(_load()),
   );
 
+  Widget _buildDriverPriorityAndCashflowStrip(
+    BuildContext context,
+    Map<String, dynamic> order,
+  ) {
+    final tokens = GhstThemeTokens.of(context);
+    final fin = analyzeDriverOrderFinancials(order);
+    final driverLoc =
+        AppStateStore.instance.liveDeviceLocation ??
+        AppStateStore.instance.activeDriverLocation;
+    final driverVehicle = VehicleClass.byId(
+      _session.account?['approved_vehicle_type'] ?? 'motorbike',
+    );
+    final eval = evaluateDriverOrderDispatch(
+      order: order,
+      driverLocation: driverLoc,
+      driverVehicle: driverVehicle,
+    );
+
+    Widget miniPill(String text, TonePair tone) => Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: tone.fill,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: tone.border),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          color: tone.foreground,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+      ),
+    );
+
+    final ringTone = eval.ring == DispatchPriorityRing.tier1Immediate
+        ? tokens.emerald
+        : eval.ring == DispatchPriorityRing.tier2Near
+        ? tokens.sapphire
+        : tokens.amber;
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 6, bottom: 2),
+      child: Container(
+        key: ValueKey('driver-dispatch-cashflow-${order['id']}'),
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+          color: tokens.cardSubtle,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: tokens.border),
+        ),
+        child: Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            if (_queue && eval.hasPickupCoordinates)
+              miniPill(
+                '${eval.ring.shortLabel} · Cách lấy ${(eval.pickupDistanceMeters / 1000).toStringAsFixed(1)} km (~${eval.pickupEtaMinutes}p) · Điểm ${eval.priorityScore.round()}',
+                ringTone,
+              ),
+            if (_queue &&
+                eval.hasPickupCoordinates &&
+                eval.priorityWaitRemainingSeconds > 0)
+              miniPill(
+                'Ưu tiên vòng gần hơn (${eval.priorityWaitRemainingSeconds}s)',
+                tokens.violet,
+              ),
+            miniPill(
+              fin.freightMode.shortLabel,
+              fin.freightMode.isPrepaid ? tokens.emerald : tokens.amber,
+            ),
+            miniPill(
+              'Thu [A]: ${CurrencyFormatter.formatVnd(fin.collectAtPickupVnd)}',
+              tokens.sapphire,
+            ),
+            miniPill(
+              'Thu [B]: ${CurrencyFormatter.formatVnd(fin.collectAtDropoffVnd)}',
+              tokens.sapphire,
+            ),
+            miniPill(
+              'Ví TX: ${fin.walletSettlementDeltaVnd >= 0 ? '+' : '-'}${CurrencyFormatter.formatVnd(fin.walletSettlementDeltaVnd.abs())}',
+              fin.walletSettlementDeltaVnd >= 0 ? tokens.emerald : tokens.amber,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _order(Map<String, dynamic> order) {
     final details = Map<String, dynamic>.from(order['details'] as Map? ?? {});
     final status = order['status'];
@@ -904,9 +1035,32 @@ class _CloudOrdersScreenState extends State<CloudOrdersScreen>
           '${details['scheduled_at']}'.isNotEmpty)
         'Hẹn lấy: ${_date(details['scheduled_at'])}',
     ];
+    if (details['safe_drop'] == true) {
+      queueBadges.add('Không tiếp xúc (Safe Drop)');
+    }
+    if (_queue && _goHomeEnabled) {
+      final driverLoc =
+          AppStateStore.instance.liveDeviceLocation ??
+          AppStateStore.instance.activeDriverLocation;
+      final pickup = extractOrderPickupPoint(order);
+      if (pickup != null) {
+        final match = DriverGoHomeFilter.evaluate(
+          driverCurrent: driverLoc,
+          homeTarget: _goHomePreset.point,
+          orderPickup: pickup,
+          orderDropoff: _extractDropoffPoint(order) ?? pickup,
+        );
+        if (match.matches) {
+          queueBadges.add(
+            'Tiện đường +${(match.detourMeters / 1000.0).toStringAsFixed(1)} km',
+          );
+        }
+      }
+    }
     final driverProfile = order['driver_profile'] is Map
         ? Map<String, dynamic>.from(order['driver_profile'] as Map)
         : null;
+    final showDriverCashflow = _queue;
 
     final vehicle = VehicleClass.resolve(
       vehicleType: details['vehicle_type'],
@@ -1093,6 +1247,8 @@ class _CloudOrdersScreenState extends State<CloudOrdersScreen>
                 fontSize: 12.5,
               ),
             ),
+          if (showDriverCashflow)
+            _buildDriverPriorityAndCashflowStrip(context, order),
           if (order['batch_group_id'] != null)
             Text(
               'Chuyến ghép cùng tuyến · Thứ tự #${order['batch_sequence'] ?? 1}',
@@ -1188,16 +1344,28 @@ class _CloudOrdersScreenState extends State<CloudOrdersScreen>
                   label: const Text('Chi tiết'),
                 ),
               if (!_queue &&
+                  !['cancelled', 'returning', 'returned'].contains(status))
+                OutlinedButton.icon(
+                  key: ValueKey('order-sim-qr-${order['id']}'),
+                  onPressed: _busy ? null : () => _openSimulatedQr(order),
+                  icon: const GhstButtonIcon(Icons.qr_code_2_rounded, size: 16),
+                  label: const Text('QR giả lập'),
+                ),
+              if (!_queue &&
                   !carrier &&
-                  order['owner_id'] == _api.userId &&
-                  widget.onReorder != null)
+                  order['owner_id'] == _api.userId)
                 OutlinedButton.icon(
                   key: ValueKey('order-reorder-${order['id']}'),
                   onPressed: _busy
                       ? null
-                      : () => widget.onReorder!(
-                          buildReorderInitialDetails(order),
-                        ),
+                      : () {
+                          final details = buildReorderInitialDetails(order);
+                          if (widget.onReorder != null) {
+                            widget.onReorder!(details);
+                          } else {
+                            unawaited(_create(initialDetails: details));
+                          }
+                        },
                   icon: const GhstButtonIcon(Icons.replay),
                   label: const Text('Gửi lại đơn'),
                 ),
@@ -1217,6 +1385,18 @@ class _CloudOrdersScreenState extends State<CloudOrdersScreen>
         ],
       ),
     );
+  }
+
+  Future<void> _openSimulatedQr(Map<String, dynamic> order) async {
+    final identity = _api.identityScope;
+    final paid = await showSimulatedOrderPaymentQrDialog(
+      context,
+      service: _api,
+      order: order,
+    );
+    if (paid == true && mounted && identity == _api.identityScope) {
+      await _load();
+    }
   }
 
   Future<T?> _privateDialog<T>({
@@ -1541,6 +1721,41 @@ class _CloudOrdersScreenState extends State<CloudOrdersScreen>
       if (_queue && _zeroCodOnly && (o['cod_amount'] as num? ?? 0) > 0) {
         return false;
       }
+      if (_queue && _freightModeFilter.isNotEmpty) {
+        final fin = analyzeDriverOrderFinancials(o);
+        if (_freightModeFilter == 'prepaid' && !fin.freightMode.isPrepaid) {
+          return false;
+        }
+        if (_freightModeFilter == 'postpaid' && fin.freightMode.isPrepaid) {
+          return false;
+        }
+      }
+      if (_queue && _filterByRadarRadius) {
+        final driverLoc =
+            AppStateStore.instance.liveDeviceLocation ??
+            AppStateStore.instance.activeDriverLocation;
+        final pickup = extractOrderPickupPoint(o);
+        if (pickup == null ||
+            GeoMath.distanceMeters(driverLoc, pickup) >
+                _driverRadarRadiusMeters) {
+          return false;
+        }
+      }
+      if (_queue && _goHomeEnabled) {
+        final driverLoc =
+            AppStateStore.instance.liveDeviceLocation ??
+            AppStateStore.instance.activeDriverLocation;
+        final pickup = extractOrderPickupPoint(o);
+        final dropoff = _extractDropoffPoint(o);
+        if (pickup == null || dropoff == null) return false;
+        final match = DriverGoHomeFilter.evaluate(
+          driverCurrent: driverLoc,
+          homeTarget: _goHomePreset.point,
+          orderPickup: pickup,
+          orderDropoff: dropoff,
+        );
+        if (!match.matches) return false;
+      }
       return _matches(
         {...details, 'tracking_code': o['tracking_code']},
         [
@@ -1554,7 +1769,20 @@ class _CloudOrdersScreenState extends State<CloudOrdersScreen>
     }).toList();
 
     if (_queue) {
-      if (_queueSort == 'earning_desc') {
+      if (_queueSort == 'nearest_priority') {
+        final driverLoc =
+            AppStateStore.instance.liveDeviceLocation ??
+            AppStateStore.instance.activeDriverLocation;
+        final driverVehicle = VehicleClass.byId(
+          _session.account?['approved_vehicle_type'] ?? 'motorbike',
+        );
+        final ranked = rankOrdersForDriverQueue(
+          orders: filtered,
+          driverLocation: driverLoc,
+          driverVehicle: driverVehicle,
+        );
+        return [for (final item in ranked) item.order];
+      } else if (_queueSort == 'earning_desc') {
         filtered.sort(
           (a, b) => ((b['estimated_earning'] as num? ?? 0)).compareTo(
             (a['estimated_earning'] as num? ?? 0),
@@ -1596,6 +1824,349 @@ class _CloudOrdersScreenState extends State<CloudOrdersScreen>
     }
   }
 
+  String _formatRadarRadiusKm(double meters) {
+    if (meters % 1000 == 0) {
+      return '${(meters / 1000).round()} km';
+    }
+    return '${(meters / 1000).toStringAsFixed(1).replaceAll('.', ',')} km';
+  }
+
+  List<ActiveOrderRecord> _toRadarOrderRecords(
+    List<Map<String, dynamic>> rows,
+  ) {
+    final result = <ActiveOrderRecord>[];
+    for (final row in rows) {
+      final pickup = extractOrderPickupPoint(row);
+      if (pickup == null) continue;
+      final details = row['details'] is Map
+          ? Map<String, dynamic>.from(row['details'] as Map)
+          : const <String, dynamic>{};
+      final dropLat = (details['dropoff_lat'] as num?)?.toDouble();
+      final dropLng = (details['dropoff_lng'] as num?)?.toDouble();
+      final dropoff = (dropLat != null && dropLng != null)
+          ? GeoPoint(latitude: dropLat, longitude: dropLng)
+          : pickup;
+      final fee =
+          (row['delivery_fee'] as num?)?.toDouble() ??
+          (row['total_amount'] as num?)?.toDouble() ??
+          0.0;
+      result.add(
+        ActiveOrderRecord(
+          id: '${row['id'] ?? row['tracking_code'] ?? result.length}',
+          trackingCode: '${row['tracking_code'] ?? 'ĐƠN'}',
+          customerName: '${details['customer_name'] ?? 'Khách hàng'}',
+          recipientName: '${details['recipient_name'] ?? 'Người nhận'}',
+          recipientPhone: '${details['recipient_phone'] ?? ''}',
+          pickupAddress: '${details['pickup_address'] ?? 'Điểm lấy hàng'}',
+          dropoffAddress: '${details['dropoff_address'] ?? 'Điểm giao hàng'}',
+          pickupLocation: pickup,
+          dropoffLocation: dropoff,
+          serviceType: DeliveryServiceType.standard,
+          packageDescription:
+              '${details['package_description'] ?? 'Kiện hàng'}',
+          weightKg: (details['weight_kg'] as num?)?.toDouble() ?? 1.0,
+          dimensionsCm: '${details['dimensions_cm'] ?? '20x20x15'}',
+          distanceMeters: (row['distance_meters'] as num?)?.round() ?? 1500,
+          durationSeconds: (row['duration_seconds'] as num?)?.round() ?? 600,
+          deliveryFee: fee,
+          surchargeFee: 0.0,
+          discountAmount: 0.0,
+          codAmount: (row['cod_amount'] as num?)?.toDouble() ?? 0.0,
+          totalAmount: (row['total_amount'] as num?)?.toDouble() ?? fee,
+          paymentMethod: '${row['payment_method'] ?? 'CASH'}',
+          paymentStatus: '${row['payment_status'] ?? 'UNPAID'}',
+          status: OrderStatus.searching,
+          createdDateLabel: 'Hôm nay',
+        ),
+      );
+    }
+    return result;
+  }
+
+  Future<void> _locateDriverOnRadar() async {
+    final store = AppStateStore.instance;
+    final livePos = await store.startRealTimeDeviceGpsTracking(
+      syncDriverLocation: true,
+      forcePromptPermission: true,
+    );
+    if (!mounted) return;
+    if (livePos != null) {
+      setState(() {
+        _notice =
+            'Đã cập nhật vị trí tài xế: ${livePos.latitude.toStringAsFixed(5)}, ${livePos.longitude.toStringAsFixed(5)}';
+        _error = null;
+      });
+      return;
+    }
+    setState(() {
+      _notice = store.liveGpsStatusMessage;
+    });
+  }
+
+  GeoPoint? _extractDropoffPoint(Map<String, dynamic> order) {
+    final details = order['details'] is Map ? order['details'] as Map : const {};
+    final lat = (details['dropoff_lat'] as num?)?.toDouble() ??
+        (order['dropoff_lat'] as num?)?.toDouble();
+    final lng = (details['dropoff_lng'] as num?)?.toDouble() ??
+        (order['dropoff_lng'] as num?)?.toDouble();
+    if (lat == null || lng == null || !lat.isFinite || !lng.isFinite) {
+      return null;
+    }
+    if (lat == 0 && lng == 0) return null;
+    return GeoPoint(latitude: lat, longitude: lng);
+  }
+
+  Future<void> _refreshDriverSmartOpsState() async {
+    try {
+      final pins = await CommunityHazardStore.loadActive();
+      final claimed = await DriverQuestStore.loadClaimedTargets(_api.userId);
+      if (!mounted) return;
+      setState(() {
+        _hazardPins = pins;
+        _claimedQuestTargets = claimed;
+      });
+    } catch (_) {}
+  }
+
+  void _applyDemoDriverLocation(GeoPoint point, {String? label}) {
+    AppStateStore.instance.setDemoDriverLocation(point, label: label);
+    if (!mounted) return;
+    final prefix = (label != null && label.trim().isNotEmpty)
+        ? '${label.trim()} — '
+        : '';
+    setState(() {
+      _notice =
+          'Đã đổi vị trí tài xế (demo): $prefix${point.latitude.toStringAsFixed(5)}, ${point.longitude.toStringAsFixed(5)}';
+      _error = null;
+    });
+  }
+
+  Future<void> _openDemoDriverLocationDialog(
+    BuildContext context,
+    GeoPoint current,
+  ) async {
+    await showDialog<void>(
+      context: context,
+      builder: (_) => _DemoDriverLocationDialog(
+        initialPoint: current,
+        onApply: (pt, {String? label}) =>
+            _applyDemoDriverLocation(pt, label: label),
+      ),
+    );
+  }
+
+  Widget _buildDriverRadarRadiusCard(
+    BuildContext context,
+    List<Map<String, dynamic>> queueOrders,
+  ) {
+    final tokens = GhstThemeTokens.of(context);
+    final driverName = _account?['full_name']?.toString().trim() ?? '';
+    return ListenableBuilder(
+      listenable: AppStateStore.instance,
+      builder: (context, _) {
+        final driverLoc =
+            AppStateStore.instance.liveDeviceLocation ??
+            AppStateStore.instance.activeDriverLocation;
+        final radarOrders = _toRadarOrderRecords(queueOrders);
+        final inRadiusCount = radarOrders
+            .where(
+              (ord) =>
+                  GeoMath.distanceMeters(driverLoc, ord.pickupLocation) <=
+                  _driverRadarRadiusMeters,
+            )
+            .length;
+        final radiusLabel = _formatRadarRadiusKm(_driverRadarRadiusMeters);
+
+        return Container(
+          key: const ValueKey('driver-radar-radius-card'),
+          margin: const EdgeInsets.only(bottom: 12),
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: tokens.cardSurface,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: tokens.cyan.border.withValues(alpha: 0.55),
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const GhstAiIcon(
+                    style: Icon3dStyle.gpsPinRadar,
+                    size: 32,
+                    circular: true,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Vị trí tài xế & vùng bán kính',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                            color: tokens.ink,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'GPS: ${driverLoc.latitude.toStringAsFixed(5)}, ${driverLoc.longitude.toStringAsFixed(5)} • $inRadiusCount/${radarOrders.length} đơn trong vùng $radiusLabel',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: tokens.inkSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    key: const ValueKey('driver-radar-map-toggle'),
+                    tooltip: _showDriverRadarMap
+                        ? 'Thu gọn bản đồ'
+                        : 'Mở bản đồ bán kính',
+                    onPressed: () => setState(
+                      () => _showDriverRadarMap = !_showDriverRadarMap,
+                    ),
+                    icon: GhstButtonIcon(
+                      _showDriverRadarMap
+                          ? Icons.expand_less_rounded
+                          : Icons.expand_more_rounded,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  OutlinedButton.icon(
+                    key: const ValueKey('driver-radar-locate-me'),
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    onPressed: _locateDriverOnRadar,
+                    icon: const GhstButtonIcon(
+                      Icons.my_location_rounded,
+                      size: 16,
+                    ),
+                    label: const Text('Lấy GPS'),
+                  ),
+                  OutlinedButton.icon(
+                    key: const ValueKey('driver-demo-location-btn'),
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    onPressed: () =>
+                        _openDemoDriverLocationDialog(context, driverLoc),
+                    icon: const GhstButtonIcon(
+                      Icons.edit_location_alt_outlined,
+                      size: 16,
+                    ),
+                    label: const Text('Đổi vị trí demo'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  FilterChip(
+                    key: const ValueKey('driver-radius-zone-toggle'),
+                    visualDensity: VisualDensity.compact,
+                    avatar: GhstButtonIcon(
+                      _showDriverMetricRadius
+                          ? Icons.visibility_outlined
+                          : Icons.visibility_off_outlined,
+                      size: 15,
+                      color: _showDriverMetricRadius
+                          ? tokens.emerald.foreground
+                          : null,
+                    ),
+                    label: Text(
+                      _showDriverMetricRadius
+                          ? 'Vùng bán kính: Bật'
+                          : 'Vùng bán kính: Tắt',
+                    ),
+                    selected: _showDriverMetricRadius,
+                    onSelected: (sel) =>
+                        setState(() => _showDriverMetricRadius = sel),
+                  ),
+                  Text(
+                    'Bán kính:',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: tokens.inkSecondary,
+                    ),
+                  ),
+                  for (final meters in const [1500.0, 3500.0, 5000.0, 8000.0])
+                    ChoiceChip(
+                      key: ValueKey('driver-radius-${meters.round()}'),
+                      visualDensity: VisualDensity.compact,
+                      label: Text(_formatRadarRadiusKm(meters)),
+                      selected: _driverRadarRadiusMeters == meters,
+                      onSelected: (_) => setState(() {
+                        _driverRadarRadiusMeters = meters;
+                        _showDriverMetricRadius = true;
+                      }),
+                    ),
+                  FilterChip(
+                    key: const ValueKey('driver-radius-filter-only'),
+                    visualDensity: VisualDensity.compact,
+                    avatar: GhstButtonIcon(
+                      Icons.radar_rounded,
+                      size: 15,
+                      color: _filterByRadarRadius
+                          ? tokens.emerald.foreground
+                          : null,
+                    ),
+                    label: Text('Chỉ hiện đơn trong $radiusLabel'),
+                    selected: _filterByRadarRadius,
+                    onSelected: (sel) =>
+                        setState(() => _filterByRadarRadius = sel),
+                  ),
+                ],
+              ),
+              if (_showDriverRadarMap) ...[
+                const SizedBox(height: 10),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: Map3dPerspectiveWidget(
+                    key: const ValueKey('driver-queue-radar-map'),
+                    mode: MapViewMode.driverRadar,
+                    height: 300,
+                    driverLocation: driverLoc,
+                    driverLabel: driverName.isNotEmpty
+                        ? driverName
+                        : 'Vị trí tài xế',
+                    driverRadarRadiusMeters: _driverRadarRadiusMeters,
+                    showDriverMetricRadius: _showDriverMetricRadius,
+                    nearbySearchingOrders: radarOrders,
+                    showTopBanner: false,
+                    onTapGeoPoint: (pt) => _applyDemoDriverLocation(pt),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Mẹo demo: Chạm trực tiếp lên bản đồ hoặc bấm "Đổi vị trí demo" để dời vị trí tài xế.',
+                  style: TextStyle(fontSize: 11.5, color: tokens.inkSecondary),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildDriverQueueFilters(BuildContext context) {
     final tokens = GhstThemeTokens.of(context);
     return Padding(
@@ -1605,6 +2176,7 @@ class _CloudOrdersScreenState extends State<CloudOrdersScreen>
         child: Row(
           children: [
             for (final opt in const [
+              ('nearest_priority', 'Ưu tiên gần tôi'),
               ('newest', 'Mới nhất'),
               ('earning_desc', 'Thu nhập cao'),
               ('cod_asc', 'COD thấp'),
@@ -1629,6 +2201,38 @@ class _CloudOrdersScreenState extends State<CloudOrdersScreen>
               label: const Text('Không ứng COD'),
               selected: _zeroCodOnly,
               onSelected: (sel) => setState(() => _zeroCodOnly = sel),
+            ),
+            const SizedBox(width: 6),
+            FilterChip(
+              key: const ValueKey('driver-queue-prepaid'),
+              visualDensity: VisualDensity.compact,
+              avatar: GhstButtonIcon(
+                Icons.verified_outlined,
+                size: 16,
+                color: _freightModeFilter == 'prepaid'
+                    ? tokens.emerald.foreground
+                    : null,
+              ),
+              label: const Text('Phí trả trước'),
+              selected: _freightModeFilter == 'prepaid',
+              onSelected: (sel) =>
+                  setState(() => _freightModeFilter = sel ? 'prepaid' : ''),
+            ),
+            const SizedBox(width: 6),
+            FilterChip(
+              key: const ValueKey('driver-queue-postpaid'),
+              visualDensity: VisualDensity.compact,
+              avatar: GhstButtonIcon(
+                Icons.receipt_long_outlined,
+                size: 16,
+                color: _freightModeFilter == 'postpaid'
+                    ? tokens.amber.foreground
+                    : null,
+              ),
+              label: const Text('Phí trả sau'),
+              selected: _freightModeFilter == 'postpaid',
+              onSelected: (sel) =>
+                  setState(() => _freightModeFilter = sel ? 'postpaid' : ''),
             ),
           ],
         ),
@@ -1869,6 +2473,134 @@ class _CloudOrdersScreenState extends State<CloudOrdersScreen>
     ),
   );
 
+  Widget _buildDriverNextGenPanels(BuildContext context) {
+    final driverLoc =
+        AppStateStore.instance.liveDeviceLocation ??
+        AppStateStore.instance.activeDriverLocation;
+    final vehicleId =
+        '${_session.account?['approved_vehicle_type'] ?? 'motorbike'}';
+    final vehicleLabel = VehicleClass.byId(vehicleId).shortLabel;
+    final activeTrip = _orders
+        .cast<Map<String, dynamic>?>()
+        .firstWhere(
+          (o) =>
+              o != null &&
+              o['driver_id'] == _api.userId &&
+              const {'accepted', 'arrivingPickup', 'inTransit'}
+                  .contains('${o['status'] ?? ''}'),
+          orElse: () => null,
+        );
+    final myDelivered = _orders
+        .where(
+          (o) => o['driver_id'] == _api.userId && o['status'] == 'delivered',
+        )
+        .length;
+    final questSummary = DriverDailyQuestEngine.evaluate(
+      completedToday: myDelivered,
+      claimedTargets: _claimedQuestTargets,
+    );
+    final heatmap = DriverDemandHeatmapEngine.evaluate(
+      orders: _orders,
+      driverPoint: driverLoc,
+    );
+    final profit = DriverNetProfitCalculator.evaluate(
+      orders: _orders,
+      driverUserId: _api.userId,
+      vehicleId: vehicleId,
+      questBonusVnd: questSummary.totalClaimedVnd,
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        DriverVoiceAndHandsFreeCard(
+          driverPoint: driverLoc,
+          activeOrder: activeTrip,
+          queueCount: _queue ? _orders.length : 0,
+          activeHazards: _hazardPins,
+        ),
+        const SizedBox(height: 10),
+        DriverDemandHeatmapCard(
+          summary: heatmap,
+          onNavigateToZone: (zone) =>
+              _applyDemoDriverLocation(zone.center, label: zone.zoneName),
+        ),
+        const SizedBox(height: 10),
+        DriverNetProfitTrackerCard(
+          report: profit,
+          vehicleLabelVi: vehicleLabel,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDriverSmartOpsPanels(
+    BuildContext context, {
+    bool includeNextGen = false,
+  }) {
+    final driverLoc =
+        AppStateStore.instance.liveDeviceLocation ??
+        AppStateStore.instance.activeDriverLocation;
+    final driverName = '${_account?['full_name'] ?? 'Tài xế GHST'}';
+    final driverPhone = '${_account?['phone'] ?? ''}';
+    final myDelivered = _orders
+        .where(
+          (o) =>
+              o['driver_id'] == _api.userId &&
+              o['status'] == 'delivered',
+        )
+        .length;
+    final questSummary = DriverDailyQuestEngine.evaluate(
+      completedToday: myDelivered,
+      claimedTargets: _claimedQuestTargets,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        DriverHazardAndSosBar(
+          driverPoint: driverLoc,
+          driverName: driverName,
+          driverPhone: driverPhone,
+          activeHazards: _hazardPins,
+          onPinAdded: (next) {
+            if (mounted) setState(() => _hazardPins = next);
+          },
+          onPinDismissed: (next) {
+            if (mounted) setState(() => _hazardPins = next);
+          },
+          onSosSent: (alert) {
+            if (!mounted) return;
+            setState(
+              () => _notice =
+                  'Đã phát SOS khẩn cấp tới Quản trị viên (${alert.latitude.toStringAsFixed(4)}, ${alert.longitude.toStringAsFixed(4)}).',
+            );
+          },
+        ),
+        const SizedBox(height: 10),
+        DriverDailyQuestCard(
+          summary: questSummary,
+          onClaimTier: (target) async {
+            final scope = _api.userId;
+            final next = await DriverQuestStore.claimTarget(
+              scope,
+              target,
+            );
+            if (!mounted) return;
+            setState(() {
+              _claimedQuestTargets = next;
+              _notice =
+                  'Đã nhận thưởng mốc $target chuyến vào ví thu nhập 80/20.';
+            });
+          },
+        ),
+        if (includeNextGen) ...[
+          const SizedBox(height: 10),
+          _buildDriverNextGenPanels(context),
+        ],
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final blocked = _account?['blocked'] == true;
@@ -2052,12 +2784,23 @@ class _CloudOrdersScreenState extends State<CloudOrdersScreen>
                       ),
                     if (_account != null &&
                         _session.canCreateShippingOrder &&
-                        !_accountsView)
+                        !_accountsView) ...[
                       FilledButton.icon(
-                        onPressed: _busy ? null : _create,
+                        onPressed: _busy ? null : () => _create(),
                         icon: const GhstButtonIcon(Icons.add),
                         label: const Text('Tạo đơn hàng'),
                       ),
+                      if (!widget.admin)
+                        OutlinedButton.icon(
+                          key: const ValueKey('customer-logistics-hub-btn'),
+                          onPressed: _busy ? null : _openCustomerLogisticsHub,
+                          icon: const GhstButtonIcon.glyph(
+                            GhstActionKind.eco,
+                            size: 16,
+                          ),
+                          label: const Text('Đa đơn, Định kỳ & Ví Xanh'),
+                        ),
+                    ],
                     if (_operator || _session.hasRole('driver'))
                       IconButton(
                         tooltip: 'Lịch xe thu gom',
@@ -2089,6 +2832,36 @@ class _CloudOrdersScreenState extends State<CloudOrdersScreen>
                             ? null
                             : () => openCloudDeliveryStats(context, _session),
                         icon: const GhstButtonIcon(Icons.insights_outlined),
+                      ),
+                    if (!widget.admin && _session.hasRole('driver') && !_queue)
+                      IconButton(
+                        key: const ValueKey('driver-smart-ops-sheet-btn'),
+                        tooltip: 'SOS, Kẹt xe & Nhiệm vụ ngày',
+                        onPressed: _busy
+                            ? null
+                            : () => showModalBottomSheet<void>(
+                                context: context,
+                                isScrollControlled: true,
+                                showDragHandle: true,
+                                builder: (sheetCtx) => SafeArea(
+                                  child: SingleChildScrollView(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      16,
+                                      0,
+                                      16,
+                                      20,
+                                    ),
+                                    child: _buildDriverSmartOpsPanels(
+                                      sheetCtx,
+                                      includeNextGen: true,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                        icon: const GhstButtonIcon.glyph(
+                          GhstActionKind.warning,
+                          size: 20,
+                        ),
                       ),
                     if (!widget.admin && _session.hasRole('driver') && !_queue)
                       Builder(
@@ -2155,6 +2928,7 @@ class _CloudOrdersScreenState extends State<CloudOrdersScreen>
                                   _repository.clear();
                                 });
                                 _load();
+    unawaited(_refreshDriverSmartOpsState());
                               },
                       ),
                     if (_operator && widget.showAccountsToggle)
@@ -2192,6 +2966,7 @@ class _CloudOrdersScreenState extends State<CloudOrdersScreen>
                                   _vehicleFilter = '';
                                 });
                                 _load();
+    unawaited(_refreshDriverSmartOpsState());
                               },
                       ),
                   ],
@@ -2212,6 +2987,26 @@ class _CloudOrdersScreenState extends State<CloudOrdersScreen>
                     const Divider(),
                   ],
                 ] else ...[
+                  if (!widget.admin &&
+                      !_accountsView &&
+                      _session.hasRole('driver') &&
+                      _queue) ...[
+                    _buildDriverSmartOpsPanels(context),
+                    const SizedBox(height: 10),
+                    _buildDriverRadarRadiusCard(context, _orders),
+                    const SizedBox(height: 10),
+                    DriverDestinationFilterCard(
+                      enabled: _goHomeEnabled,
+                      selectedPreset: _goHomePreset,
+                      matchedCount: visibleOrders.length,
+                      onToggle: (v) => setState(() => _goHomeEnabled = v),
+                      onPresetChanged: (p) =>
+                          setState(() => _goHomePreset = p),
+                    ),
+                    const SizedBox(height: 10),
+                    _buildDriverNextGenPanels(context),
+                    const SizedBox(height: 10),
+                  ],
                   if (widget.admin && !_accountsView && _orders.isNotEmpty)
                     _buildAdminOrdersKpiStrip(context, visibleOrders),
                   if (_orders.isNotEmpty) ...[
@@ -2288,5 +3083,172 @@ class _CloudOrdersScreenState extends State<CloudOrdersScreen>
     );
     if (!widget.admin) return screen;
     return Theme(data: AdminStudioTheme.of(context), child: screen);
+  }
+}
+
+class _DemoDriverLocationDialog extends StatefulWidget {
+  const _DemoDriverLocationDialog({
+    required this.initialPoint,
+    required this.onApply,
+  });
+
+  final GeoPoint initialPoint;
+  final void Function(GeoPoint point, {String? label}) onApply;
+
+  @override
+  State<_DemoDriverLocationDialog> createState() =>
+      _DemoDriverLocationDialogState();
+}
+
+class _DemoDriverLocationDialogState extends State<_DemoDriverLocationDialog> {
+  late final TextEditingController _latController;
+  late final TextEditingController _lngController;
+  String? _validationError;
+
+  static const _presets = <(String, String, GeoPoint)>[
+    (
+      'tdmu',
+      'ĐH Thủ Dầu Một',
+      GeoPoint(latitude: 10.9805, longitude: 106.6744),
+    ),
+    ('q1', 'Quận 1', GeoPoint(latitude: 10.7725, longitude: 106.6980)),
+    ('bt', 'Bình Thạnh', GeoPoint(latitude: 10.8016, longitude: 106.7115)),
+    ('td', 'TP. Thủ Đức', GeoPoint(latitude: 10.8495, longitude: 106.7717)),
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _latController = TextEditingController(
+      text: widget.initialPoint.latitude.toStringAsFixed(5),
+    );
+    _lngController = TextEditingController(
+      text: widget.initialPoint.longitude.toStringAsFixed(5),
+    );
+  }
+
+  @override
+  void dispose() {
+    _latController.dispose();
+    _lngController.dispose();
+    super.dispose();
+  }
+
+  void _closeWith(GeoPoint point, {String? label}) {
+    FocusScope.of(context).unfocus();
+    widget.onApply(point, label: label);
+    Navigator.of(context).pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Đổi vị trí tài xế (Demo)'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Chọn nhanh địa điểm mẫu hoặc nhập tọa độ (Lat / Lng):',
+              style: TextStyle(fontSize: 12.5),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final preset in _presets)
+                  ActionChip(
+                    key: ValueKey('driver-demo-preset-${preset.$1}'),
+                    avatar: const GhstButtonIcon(
+                      Icons.place_outlined,
+                      size: 15,
+                    ),
+                    label: Text(preset.$2),
+                    onPressed: () => _closeWith(preset.$3, label: preset.$2),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              key: const ValueKey('driver-demo-lat-input'),
+              controller: _latController,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+                signed: true,
+              ),
+              decoration: const InputDecoration(
+                labelText: 'Vĩ độ (Latitude)',
+                hintText: 'VD: 10.98050',
+                border: OutlineInputBorder(),
+                isDense: true,
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              key: const ValueKey('driver-demo-lng-input'),
+              controller: _lngController,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+                signed: true,
+              ),
+              decoration: const InputDecoration(
+                labelText: 'Kinh độ (Longitude)',
+                hintText: 'VD: 106.67440',
+                border: OutlineInputBorder(),
+                isDense: true,
+              ),
+            ),
+            if (_validationError != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _validationError!,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: Theme.of(context).colorScheme.error,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () {
+            FocusScope.of(context).unfocus();
+            Navigator.of(context).pop();
+          },
+          child: const Text('Đóng'),
+        ),
+        FilledButton.icon(
+          key: const ValueKey('driver-demo-location-apply'),
+          onPressed: () {
+            final lat = double.tryParse(
+              _latController.text.trim().replaceAll(',', '.'),
+            );
+            final lng = double.tryParse(
+              _lngController.text.trim().replaceAll(',', '.'),
+            );
+            if (lat == null ||
+                lng == null ||
+                lat < -90.0 ||
+                lat > 90.0 ||
+                lng < -180.0 ||
+                lng > 180.0) {
+              setState(() {
+                _validationError =
+                    'Tọa độ không hợp lệ (Vĩ độ: -90..90, Kinh độ: -180..180).';
+              });
+              return;
+            }
+            _closeWith(GeoPoint(latitude: lat, longitude: lng));
+          },
+          icon: const GhstButtonIcon(Icons.check_rounded, size: 16),
+          label: const Text('Áp dụng vị trí'),
+        ),
+      ],
+    );
   }
 }

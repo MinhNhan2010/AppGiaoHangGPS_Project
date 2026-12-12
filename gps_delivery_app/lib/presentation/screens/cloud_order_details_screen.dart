@@ -25,6 +25,7 @@ import '../widgets/cloud_session_boundary.dart';
 import '../widgets/delivery_utilities_widgets.dart';
 import '../widgets/delivery_weather_strip.dart';
 import '../widgets/market_commercial_sheets.dart';
+import '../widgets/order_simulated_qr_payment_dialog.dart';
 import '../widgets/recipient_signature_pad.dart';
 import '../widgets/system_state_screens.dart';
 import '../widgets/ghst_button_icon.dart';
@@ -3079,6 +3080,27 @@ class _CloudOrderDetailsScreenState extends State<CloudOrderDetailsScreen> {
                 },
           icon: const GhstButtonIcon(Icons.qr_code_2_rounded),
           label: const Text('Thanh toán Ngân hàng · Mã QR'),
+        ),
+      if ((_isOwner || _isMerchantOrOperator || _isAssignedDriver) &&
+          !['cancelled', 'returning', 'returned'].contains(_effectiveStatus))
+        OutlinedButton.icon(
+          key: const ValueKey('details-open-sim-qr'),
+          onPressed: _busy
+              ? null
+              : () async {
+                  final paid = await showSimulatedOrderPaymentQrDialog(
+                    context,
+                    service: widget.lease.session.service,
+                    order: _order,
+                    onOrderPaid: (patch) {
+                      if (!mounted || !_allowed) return;
+                      setState(() => _currentOrder.addAll(patch));
+                    },
+                  );
+                  if (paid == true && mounted && _allowed) await _load();
+                },
+          icon: const GhstButtonIcon(Icons.qr_code_2_rounded),
+          label: const Text('QR giả lập'),
         ),
       if ((_isOwner || _isMerchantOrOperator) &&
           _details['require_otp'] == true)

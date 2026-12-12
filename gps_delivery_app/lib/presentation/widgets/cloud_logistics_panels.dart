@@ -179,7 +179,10 @@ class _CloudRecipientTrustState extends State<CloudRecipientTrust> {
         children: [
           Text(
             'Tín nhiệm người nhận: ${trust['score']}/100 · $tierLabel',
-            style: TextStyle(color: tone.foreground, fontWeight: FontWeight.w800),
+            style: TextStyle(
+              color: tone.foreground,
+              fontWeight: FontWeight.w800,
+            ),
           ),
           const SizedBox(height: 4),
           Text(
@@ -196,7 +199,10 @@ class _CloudRecipientTrustState extends State<CloudRecipientTrust> {
               onPressed: _busy || !widget.enabled
                   ? null
                   : () => _load('${trust['phone']}', flagged: !flagged),
-              icon: GhstButtonIcon(flagged ? Icons.flag_outlined : Icons.flag, size: 18),
+              icon: GhstButtonIcon(
+                flagged ? Icons.flag_outlined : Icons.flag,
+                size: 18,
+              ),
               label: Text(flagged ? 'Gỡ cảnh báo' : 'Cảnh báo bom hàng'),
             ),
           ),
@@ -609,9 +615,7 @@ class _DriverReviewsPanelState extends State<DriverReviewsPanel> {
     final text = (_replyControllers[reviewId]?.text ?? '').trim();
     if (text.length < 2) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        const SnackBar(
-          content: Text('Phản hồi cần tối thiểu 2 ký tự.'),
-        ),
+        const SnackBar(content: Text('Phản hồi cần tối thiểu 2 ký tự.')),
       );
       return;
     }
@@ -745,8 +749,8 @@ class _DriverReviewsPanelState extends State<DriverReviewsPanel> {
     final id = '${review['id'] ?? ''}';
     final stars = (review['rating'] as num? ?? 5).toInt().clamp(1, 5);
     final comment = '${review['body'] ?? review['comment'] ?? ''}'.trim();
-    final existingReply =
-        '${review['reply'] ?? review['driver_reply'] ?? ''}'.trim();
+    final existingReply = '${review['reply'] ?? review['driver_reply'] ?? ''}'
+        .trim();
     final showEditor = existingReply.isEmpty || _editingIds.contains(id);
     final ctrl = _controllerFor(id, existingReply);
     final isSubmitting = _replyingId == id;
@@ -797,10 +801,7 @@ class _DriverReviewsPanelState extends State<DriverReviewsPanel> {
           ),
           if (comment.isNotEmpty) ...[
             const SizedBox(height: 6),
-            Text(
-              comment,
-              style: TextStyle(fontSize: 13.5, color: tokens.ink),
-            ),
+            Text(comment, style: TextStyle(fontSize: 13.5, color: tokens.ink)),
           ],
           const SizedBox(height: 8),
           if (!showEditor)
@@ -831,7 +832,10 @@ class _DriverReviewsPanelState extends State<DriverReviewsPanel> {
                           ctrl.text = existingReply;
                           setState(() => _editingIds.add(id));
                         },
-                        icon: const GhstButtonIcon.glyph(GhstActionKind.reply, size: 16),
+                        icon: const GhstButtonIcon.glyph(
+                          GhstActionKind.reply,
+                          size: 16,
+                        ),
 
                         label: const Text('Sửa phản hồi'),
                       ),
@@ -872,7 +876,10 @@ class _DriverReviewsPanelState extends State<DriverReviewsPanel> {
                         onPressed: isSubmitting
                             ? null
                             : () => setState(() => _editingIds.remove(id)),
-                        icon: const GhstButtonIcon.glyph(GhstActionKind.close, size: 16),
+                        icon: const GhstButtonIcon.glyph(
+                          GhstActionKind.close,
+                          size: 16,
+                        ),
 
                         label: const Text('Hủy'),
                       ),
@@ -1030,7 +1037,10 @@ class _DriverLiveCockpitPanelState extends State<DriverLiveCockpitPanel> {
     return GeoPoint(latitude: lat, longitude: lng);
   }
 
-  Future<void> _quickTransition(Map<String, dynamic> trip, String action) async {
+  Future<void> _quickTransition(
+    Map<String, dynamic> trip,
+    String action,
+  ) async {
     if (!_allowed || _acting) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
     setState(() => _acting = true);
@@ -1053,7 +1063,10 @@ class _DriverLiveCockpitPanelState extends State<DriverLiveCockpitPanel> {
       messenger?.showSnackBar(
         SnackBar(
           content: Text(
-            cloudLogisticsMessage(error, 'Chưa cập nhật được trạng thái chuyến.'),
+            cloudLogisticsMessage(
+              error,
+              'Chưa cập nhật được trạng thái chuyến.',
+            ),
           ),
         ),
       );
@@ -1188,10 +1201,7 @@ class _DriverLiveCockpitPanelState extends State<DriverLiveCockpitPanel> {
                         showRadarPulse: false,
                       ),
                       const SizedBox(width: 12),
-                      const GhstPulseBeacon(
-                        color: Color(0xFF34D399),
-                        size: 10,
-                      ),
+                      const GhstPulseBeacon(color: Color(0xFF34D399), size: 10),
                       const SizedBox(width: 10),
                       Expanded(
                         child: Column(
@@ -1222,7 +1232,10 @@ class _DriverLiveCockpitPanelState extends State<DriverLiveCockpitPanel> {
                       IconButton(
                         tooltip: 'Làm mới hành trình',
                         onPressed: _busy ? null : _load,
-                        icon: const GhstButtonIcon(Icons.refresh, color: Colors.white),
+                        icon: const GhstButtonIcon(
+                          Icons.refresh,
+                          color: Colors.white,
+                        ),
                       ),
                     ],
                   ),
@@ -1269,6 +1282,7 @@ class _DriverLiveCockpitPanelState extends State<DriverLiveCockpitPanel> {
                           child: Map3dPerspectiveWidget(
                             mode: MapViewMode.driverRadar,
                             height: 260,
+                            driverRadarRadiusMeters: 3500.0,
                           ),
                         ),
                         if (widget.onOpenQueue != null) ...[
@@ -1367,12 +1381,21 @@ class _DriverLiveCockpitPanelState extends State<DriverLiveCockpitPanel> {
                 for (final item in _activeTrips)
                   Padding(
                     padding: const EdgeInsets.only(right: 8),
-                    child: ChoiceChip(showCheckmark: false, avatar: const GhstButtonIcon.glyph(GhstActionKind.receipt, size: 15), label: Text(
+                    child: ChoiceChip(
+                      showCheckmark: false,
+                      avatar: const GhstButtonIcon.glyph(
+                        GhstActionKind.receipt,
+                        size: 15,
+                      ),
+                      label: Text(
                         '${item['tracking_code']} · ${cloudStatuses[item['status']] ?? item['status']}',
-                      ), selected: '${item['id']}' == '${trip['id']}', onSelected: (_) => setState(() {
+                      ),
+                      selected: '${item['id']}' == '${trip['id']}',
+                      onSelected: (_) => setState(() {
                         _selectedOrderId = '${item['id']}';
                         _pushedGps = null;
-                      }),),
+                      }),
+                    ),
                   ),
               ],
             ),
@@ -1429,7 +1452,10 @@ class _DriverLiveCockpitPanelState extends State<DriverLiveCockpitPanel> {
                     OutlinedButton.icon(
                       key: const ValueKey('driver-cockpit-open-details'),
                       onPressed: () => widget.onOpenOrderDetails!(trip),
-                      icon: const GhstButtonIcon(Icons.open_in_new_rounded, size: 17),
+                      icon: const GhstButtonIcon(
+                        Icons.open_in_new_rounded,
+                        size: 17,
+                      ),
                       label: const Text('Mở chi tiết chuyến'),
                     ),
                 ],
@@ -1535,7 +1561,10 @@ class _DriverLiveCockpitPanelState extends State<DriverLiveCockpitPanel> {
                       onPressed: _acting
                           ? null
                           : () => _quickTransition(trip, 'arrive'),
-                      icon: const GhstButtonIcon(Icons.storefront_outlined, size: 18),
+                      icon: const GhstButtonIcon(
+                        Icons.storefront_outlined,
+                        size: 18,
+                      ),
                       label: const Text('Báo đã đến điểm lấy'),
                     ),
                   if (status == 'arrivingPickup')
@@ -1543,7 +1572,10 @@ class _DriverLiveCockpitPanelState extends State<DriverLiveCockpitPanel> {
                       onPressed: _acting
                           ? null
                           : () => _quickTransition(trip, 'pickup'),
-                      icon: const GhstButtonIcon(Icons.inventory_2_outlined, size: 18),
+                      icon: const GhstButtonIcon(
+                        Icons.inventory_2_outlined,
+                        size: 18,
+                      ),
                       label: const Text('Xác nhận đã lấy hàng'),
                     ),
                   if (status == 'inTransit' &&
@@ -1552,26 +1584,34 @@ class _DriverLiveCockpitPanelState extends State<DriverLiveCockpitPanel> {
                       onPressed: _acting
                           ? null
                           : () => widget.onOpenOrderDetails!(trip),
-                      icon: const GhstButtonIcon(Icons.task_alt_rounded, size: 18),
+                      icon: const GhstButtonIcon(
+                        Icons.task_alt_rounded,
+                        size: 18,
+                      ),
                       label: const Text('Xác nhận giao & đối soát'),
                     ),
                   FilledButton.tonalIcon(
                     key: const ValueKey('driver-cockpit-push-gps'),
                     onPressed: _acting ? null : () => _broadcastRealGps(trip),
-                    icon: const GhstButtonIcon(Icons.my_location_rounded, size: 18),
+                    icon: const GhstButtonIcon(
+                      Icons.my_location_rounded,
+                      size: 18,
+                    ),
                     label: const Text('Phát định vị GPS'),
                   ),
                   if (waypoints.length >= 2)
                     OutlinedButton.icon(
                       onPressed: () => _openGoogleDirections(waypoints),
-                      icon: const GhstButtonIcon(Icons.directions_outlined, size: 18),
+                      icon: const GhstButtonIcon(
+                        Icons.directions_outlined,
+                        size: 18,
+                      ),
                       label: const Text('Chỉ đường Google Maps'),
                     ),
                   if (recipientPhone.isNotEmpty)
                     OutlinedButton.icon(
-                      onPressed: () => launchUrl(
-                        Uri(scheme: 'tel', path: recipientPhone),
-                      ),
+                      onPressed: () =>
+                          launchUrl(Uri(scheme: 'tel', path: recipientPhone)),
                       icon: const GhstButtonIcon(Icons.call_outlined, size: 18),
                       label: const Text('Gọi người nhận'),
                     ),
@@ -1580,7 +1620,10 @@ class _DriverLiveCockpitPanelState extends State<DriverLiveCockpitPanel> {
                       if (!completedCheckpoints.contains('stop:$i'))
                         ActionChip(
                           key: ValueKey('driver-cockpit-checkpoint-$i'),
-                          avatar: const GhstButtonIcon(Icons.place_outlined, size: 16),
+                          avatar: const GhstButtonIcon(
+                            Icons.place_outlined,
+                            size: 16,
+                          ),
                           label: Text('Đã qua điểm dừng ${i + 1}'),
                           onPressed: _acting
                               ? null

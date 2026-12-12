@@ -237,7 +237,163 @@ function validateChatMessages(body) {
   return sanitized;
 }
 
-async function loadVerifiedUserSnapshot(req, rpc, env) {
+const STATUS_LABELS_VI = {
+  searching: 'Đang tìm tài xế',
+  accepted: 'Tài xế đã nhận chuyến',
+  arrivingPickup: 'Tài xế đang đến lấy hàng',
+  inTransit: 'Đang trên đường giao hàng',
+  returning: 'Đang hoàn hàng',
+  delivered: 'Đã giao thành công',
+  cancelled: 'Đã hủy',
+  failed: 'Giao thất bại',
+  returned: 'Đã hoàn trả người gửi',
+};
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-/i;
+
+function extractTrackingCodes(messages = []) {
+  const seen = new Set();
+  for (const msg of messages) {
+    if (!msg || typeof msg.content !== 'string') continue;
+    const matches = msg.content.match(/\bCL-[A-Z0-9-]{4,40}\b/gi) || [];
+    for (const raw of matches) {
+      seen.add(raw.toUpperCase());
+      if (seen.size >= 10) return Array.from(seen);
+    }
+  }
+  return Array.from(seen);
+}
+
+function summarizeOrderForAi(order) {
+  const details = order?.details && typeof order.details === 'object' ? order.details : {};
+  const status = String(order?.status || '');
+  return {
+    tracking_code: order?.tracking_code || order?.id,
+    status,
+    status_vi: STATUS_LABELS_VI[status] || status,
+    service_type: details.service_type || 'standard',
+    vehicle_type: details.vehicle_type || null,
+    weight_kg: details.weight_kg ?? null,
+    distance_meters: order?.distance_meters ?? null,
+    shipping_fee: order?.shipping_fee ?? null,
+    coin_discount: order?.coin_discount ?? 0,
+    payable_fee: order?.payable_fee ?? order?.shipping_fee ?? null,
+    cod_amount: order?.cod_amount ?? 0,
+    payment_status: order?.payment_status ?? null,
+    payment_method: details.payment_method || null,
+    pickup_address: String(details.pickup_address || '').slice(0, 120),
+    dropoff_address: String(details.dropoff_address || '').slice(0, 120),
+    recipient_name: String(details.recipient_name || '').slice(0, 60),
+    created_at: order?.created_at ?? null,
+    updated_at: order?.updated_at ?? null,
+  };
+}
+
+export function buildOperationalInsightsForAi(rawOrders = [], nowMs = Date.now()) {
+  if (!Array.isArray(rawOrders) || rawOrders.length === 0) {
+    return {
+      sla_summary: { total_orders: 0, delayed_over_15m_count: 0, top_delayed_areas: [], sample_delayed_codes: [] },
+      hotspot_summary: { searching_count: 0, top_pickup_hotspots: [] },
+      green_summary: { ev_orders: 0, multistop_orders: 0, estimated_co2_saved_grams: 0 },
+      reconciliation_summary: { delivered_unsettled_fee_count: 0, delivered_unsettled_cod_count: 0 },
+    };
+  }
+  const DELAY_MS = 15 * 60 * 1000;
+  const delayedCodes = [];
+  const delayedAreaCounts = new Map();
+  const hotspotCounts = new Map();
+  let searchingCount = 0;
+  let evOrders = 0;
+  let multistopOrders = 0;
+  let co2SavedGrams = 0;
+  let unsettledFeeCount = 0;
+  let unsettledCodCount = 0;
+
+  for (const order of rawOrders) {
+    if (!order || typeof order !== 'object') continue;
+    const status = String(order.status || '');
+    const details = order.details && typeof order.details === 'object' ? order.details : {};
+    const pickupAddr = String(details.pickup_address || '').trim();
+    const districtMatch = pickupAddr.match(/(Quận\s*\d+|Bình\s*Thạnh|Thủ\s*Đức|Gò\s*Vấp|Tân\s*Bình|Phú\s*Nhuận|Tân\s*Phú|Quận\s*1|Quận\s*3|Quận\s*7)/i);
+    const areaName = districtMatch ? districtMatch[1] : (pickupAddr ? pickupAddr.split(',').slice(-2, -1)[0]?.trim() || 'TP.HCM' : 'TP.HCM');
+
+    const refTime = Date.parse(String(order.updated_at || order.created_at || ''));
+    const isDelayed = (status === 'searching' || status === 'accepted' || status === 'arrivingPickup') &&
+      Number.isFinite(refTime) &&
+      (nowMs - refTime) >= DELAY_MS;
+
+    if (isDelayed) {
+      const code = String(order.tracking_code || order.id || '');
+      if (code && delayedCodes.length < 8) delayedCodes.push(code);
+      delayedAreaCounts.set(areaName, (delayedAreaCounts.get(areaName) || 0) + 1);
+    }
+
+    if (status === 'searching' || status === 'accepted' || status === 'inTransit') {
+      if (status === 'searching') searchingCount++;
+      hotspotCounts.set(areaName, (hotspotCounts.get(areaName) || 0) + 1);
+    }
+
+    if (status !== 'cancelled') {
+      const isEv = details.prefer_ev === true || String(details.vehicle_type || '').toLowerCase().includes('ev');
+      const stopsCount = Number(details.stops_count || 0);
+      const distKm = (Number(order.distance_meters || 4000) || 4000) / 1000;
+      if (isEv) {
+        evOrders++;
+        co2SavedGrams += Math.round(distKm * 72);
+      }
+      if (stopsCount > 0) {
+        multistopOrders++;
+        co2SavedGrams += Math.round(stopsCount * 1.4 * 45);
+      }
+    }
+
+    if (status === 'delivered') {
+      const payable = Number(order.payable_fee ?? order.shipping_fee ?? 0) || 0;
+      const payStatus = String(order.payment_status || 'UNPAID').toUpperCase();
+      const cashFee = Number(order.cash_collected_fee || 0) || 0;
+      const codExp = Number(order.cod_amount || 0) || 0;
+      const codCol = Number(order.cash_collected_cod || 0) || 0;
+      if (payStatus !== 'PAID' && cashFee < payable) unsettledFeeCount++;
+      if (codExp > 0 && codCol < codExp) unsettledCodCount++;
+    }
+  }
+
+  const topDelayedAreas = Array.from(delayedAreaCounts.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 4)
+    .map(([area, count]) => ({ area, count }));
+
+  const topPickupHotspots = Array.from(hotspotCounts.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 4)
+    .map(([area, active_orders]) => ({ area, active_orders }));
+
+  return {
+    sla_summary: {
+      total_orders: rawOrders.length,
+      delayed_over_15m_count: delayedAreaCounts.size > 0
+        ? Array.from(delayedAreaCounts.values()).reduce((sum, n) => sum + n, 0)
+        : 0,
+      top_delayed_areas: topDelayedAreas,
+      sample_delayed_codes: delayedCodes,
+    },
+    hotspot_summary: {
+      searching_count: searchingCount,
+      top_pickup_hotspots: topPickupHotspots,
+    },
+    green_summary: {
+      ev_orders: evOrders,
+      multistop_orders: multistopOrders,
+      estimated_co2_saved_grams: co2SavedGrams,
+    },
+    reconciliation_summary: {
+      delivered_unsettled_fee_count: unsettledFeeCount,
+      delivered_unsettled_cod_count: unsettledCodCount,
+    },
+  };
+}
+
+async function loadVerifiedUserSnapshot(req, rpc, env, messages = []) {
   if (!rpc || !providerConfigured('supabase', env)) return null;
   const [profileRes, shippingRes, marketRes] = await Promise.allSettled([
     rpc(req, 'delivery_cloud_profile', {}),
@@ -253,17 +409,16 @@ async function loadVerifiedUserSnapshot(req, rpc, env) {
       roles: Array.isArray(account.approved_roles) ? account.approved_roles : [],
     };
   }
-  if (shippingRes.status === 'fulfilled' && Array.isArray(shippingRes.value?.orders)) {
-    snapshot.recent_shipping_orders = shippingRes.value.orders.slice(0, 5).map(order => ({
-      tracking_code: order.tracking_code || order.id,
-      status: order.status,
-      service_type: order.details?.service_type || 'standard',
-      shipping_fee: order.shipping_fee,
-      cod_amount: order.cod_amount,
-      pickup_address: String(order.details?.pickup_address || '').slice(0, 120),
-      dropoff_address: String(order.details?.dropoff_address || '').slice(0, 120),
-      created_at: order.created_at,
-    }));
+  const rawOrders =
+    shippingRes.status === 'fulfilled' && Array.isArray(shippingRes.value?.orders)
+      ? shippingRes.value.orders
+      : [];
+  if (shippingRes.status === 'fulfilled') {
+    const mapped = rawOrders.slice(0, 20).map(summarizeOrderForAi);
+    snapshot.recent_shipping_orders = mapped;
+    snapshot.latest_shipping_order = mapped[0] || null;
+    snapshot.total_loaded_shipping_orders = rawOrders.length;
+    snapshot.operational_insights = buildOperationalInsightsForAi(rawOrders);
   }
   if (marketRes.status === 'fulfilled' && Array.isArray(marketRes.value?.orders)) {
     snapshot.recent_market_orders = marketRes.value.orders.slice(0, 5).map(order => ({
@@ -275,6 +430,56 @@ async function loadVerifiedUserSnapshot(req, rpc, env) {
       subtotal: order.snapshot?.subtotal,
       shipping_fee: order.snapshot?.shipping_fee,
     }));
+  }
+
+  const queriedCodes = extractTrackingCodes(messages);
+  if (queriedCodes.length > 0 && shippingRes.status === 'fulfilled') {
+    const byCode = new Map();
+    for (const order of rawOrders) {
+      const code = String(order?.tracking_code || '').toUpperCase();
+      if (code) byCode.set(code, order);
+    }
+    const matched = [];
+    const notFound = [];
+    for (const code of queriedCodes) {
+      const hit = byCode.get(code);
+      if (hit) matched.push(hit);
+      else notFound.push(code);
+    }
+    if (notFound.length > 0) {
+      snapshot.queried_tracking_codes_not_found = notFound;
+    }
+    const telemetryTargets = matched
+      .filter(order => typeof order?.id === 'string' && UUID_PATTERN.test(order.id))
+      .slice(0, 2);
+    if (telemetryTargets.length > 0) {
+      const liveResults = await Promise.allSettled(
+        telemetryTargets.map(order =>
+          rpc(req, 'delivery_cloud_order_live', {
+            p_action: 'snapshot',
+            p_payload: { order_id: order.id },
+          }),
+        ),
+      );
+      const telemetryList = [];
+      for (let i = 0; i < telemetryTargets.length; i++) {
+        const resItem = liveResults[i];
+        if (resItem.status !== 'fulfilled' || !resItem.value) continue;
+        const snap = resItem.value;
+        const driver = snap.driver_profile && typeof snap.driver_profile === 'object' ? snap.driver_profile : {};
+        telemetryList.push({
+          tracking_code: telemetryTargets[i].tracking_code || telemetryTargets[i].id,
+          driver_name: String(driver.full_name || snap.driver_name || '').slice(0, 80) || null,
+          driver_masked_phone: String(driver.masked_phone || snap.driver_masked_phone || '').slice(0, 32) || null,
+          driver_vehicle_type: driver.vehicle_type || snap.vehicle_type || null,
+          driver_location: snap.driver_location || null,
+          updated_at: snap.updated_at || telemetryTargets[i].updated_at || null,
+        });
+      }
+      if (telemetryList.length > 0) {
+        snapshot.live_order_telemetry = telemetryList;
+      }
+    }
   }
   return Object.keys(snapshot).length > 0 ? snapshot : null;
 }
@@ -295,7 +500,11 @@ function buildCustomerSystemPrompt(snapshot) {
   ];
   if (snapshot) {
     base.push(
-      `5. Dữ liệu tài khoản thực tế của chính người dùng đang đăng nhập (chỉ đọc): ${JSON.stringify(snapshot)}`,
+      '5. BẠN ĐÃ ĐƯỢC KẾT NỐI TRỰC TIẾP VỚI CƠ SỞ DỮ LIỆU ĐƠN HÀNG & TÀI KHOẢN THỜI GIAN THỰC CỦA NGƯỜI DÙNG (chế độ chỉ đọc). TUYỆT ĐỐI KHÔNG nói rằng bạn chưa liên kết với cơ sở dữ liệu hay không thể tra cứu đơn hàng.',
+      '- Khi người dùng hỏi đơn hàng gần nhất hoặc hỏi tình trạng đơn mà không nêu mã, hãy báo ngay dữ liệu từ `latest_shipping_order` (mã `tracking_code`, trạng thái `status_vi`, tuyến lấy -> giao, loại xe/gói dịch vụ, cước phí, COD, và `live_order_telemetry` nếu có) — KHÔNG hỏi vặn lại mã đơn trước. Nếu `total_loaded_shipping_orders` bằng 0, hãy thông báo rõ tài khoản hiện chưa có đơn nào trên hệ thống.',
+      '- Khi Quản trị viên hỏi về đơn trễ SLA hoặc khu vực trễ nhiều, hãy tổng hợp trực tiếp từ `operational_insights.sla_summary` (`delayed_over_15m_count`, `top_delayed_areas`, `sample_delayed_codes`). Khi Tài xế hỏi khu vực nào đang có nhiều đơn / mật độ đơn cao, hãy trả lời từ `operational_insights.hotspot_summary` (`searching_count`, `top_pickup_hotspots`). Khi hỏi về giao hàng xanh / CO2 tiết kiệm hãy báo từ `operational_insights.green_summary`; khi hỏi về đối soát cước/COD chưa tất toán hãy báo từ `operational_insights.reconciliation_summary`.',
+      '- Khi người dùng hỏi một mã `CL-...` cụ thể: nếu có trong `recent_shipping_orders` hoặc `live_order_telemetry`, hãy trả lời đầy đủ trạng thái thực tế và tọa độ/tài xế mới nhất; nếu mã nằm trong `queried_tracking_codes_not_found`, hãy nói rõ đã kiểm tra CSDL nhưng mã đó không thuộc tài khoản đang đăng nhập (và gợi ý `latest_shipping_order.tracking_code` nếu có).',
+      `DATABASE_SNAPSHOT=${JSON.stringify(snapshot)}`,
     );
   } else {
     base.push(
@@ -337,7 +546,7 @@ export function createCustomerAiChatHandler({
       bucket.count++;
     }
 
-    const snapshot = await loadVerifiedUserSnapshot(req, rpc, env);
+    const snapshot = await loadVerifiedUserSnapshot(req, rpc, env, messages);
     const reply = await generateAiReply({
       env,
       fetcher,

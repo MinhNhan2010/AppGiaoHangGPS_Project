@@ -2,9 +2,11 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
 import '../../core/config/env_config.dart';
 import '../../core/gps/smart_dispatch_engine.dart';
 import '../../core/theme/app_colors.dart';
@@ -36,11 +38,7 @@ class PrecomputedRoute3d {
   final Float64List cumulativeDistances;
   final double totalLength;
 
-  PrecomputedRoute3d._(
-    this.points,
-    this.cumulativeDistances,
-    this.totalLength,
-  );
+  PrecomputedRoute3d._(this.points, this.cumulativeDistances, this.totalLength);
 
   factory PrecomputedRoute3d.fromWaypoints(
     List<(double, double)> waypoints, {
@@ -279,9 +277,13 @@ class MeshyScooter3dMesh {
       }
       final segStart = cumDist[idx];
       final segLen = cumDist[idx + 1] - segStart;
-      final localU = segLen > 1e-6 ? ((clampedS - segStart) / segLen).clamp(0.0, 1.0) : 0.0;
-      final px = curvePts[idx].$1 + (curvePts[idx + 1].$1 - curvePts[idx].$1) * localU;
-      final pz = curvePts[idx].$2 + (curvePts[idx + 1].$2 - curvePts[idx].$2) * localU;
+      final localU = segLen > 1e-6
+          ? ((clampedS - segStart) / segLen).clamp(0.0, 1.0)
+          : 0.0;
+      final px =
+          curvePts[idx].$1 + (curvePts[idx + 1].$1 - curvePts[idx].$1) * localU;
+      final pz =
+          curvePts[idx].$2 + (curvePts[idx + 1].$2 - curvePts[idx].$2) * localU;
 
       double tx = curvePts[idx + 1].$1 - curvePts[idx].$1;
       double tz = curvePts[idx + 1].$2 - curvePts[idx].$2;
@@ -372,8 +374,9 @@ class MeshyScooter3dMesh {
     if (_isLoading) return;
     _isLoading = true;
     try {
-      final byteData =
-          await rootBundle.load('assets/icons_3d/scooter_mesh_3d.bin');
+      final byteData = await rootBundle.load(
+        'assets/icons_3d/scooter_mesh_3d.bin',
+      );
       final bd = byteData.buffer.asByteData(
         byteData.offsetInBytes,
         byteData.lengthInBytes,
@@ -725,9 +728,8 @@ class OnboardingStateScreen extends StatelessWidget {
                     Text(
                       'Cam kết giao đến tay bạn chỉ trong vòng 30 phút. Định vị GPS 3D thời gian thực, nhanh chóng, tiện lợi mọi nơi.',
                       textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                            color: AppColors.textSecondary,
-                          ),
+                      style: Theme.of(context).textTheme.bodyMedium
+                          ?.copyWith(color: AppColors.textSecondary),
                     ),
                     const SizedBox(height: AppSpacing.md),
                     Row(
@@ -773,7 +775,10 @@ class OnboardingStateScreen extends StatelessWidget {
                           ),
                         ),
                         onPressed: onGetStarted,
-                        icon: const GhstButtonIcon.glyph(GhstActionKind.forward, size: 16),
+                        icon: const GhstButtonIcon.glyph(
+                          GhstActionKind.forward,
+                          size: 16,
+                        ),
 
                         label: const Text('Bắt đầu ngay ↗'),
                       ),
@@ -817,9 +822,8 @@ class EmptyOrdersStateWidget extends StatelessWidget {
             Text(
               'Khám phá các dịch vụ giao hàng thông minh ngay hôm nay',
               textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: AppColors.textSecondary,
-                  ),
+              style: Theme.of(context).textTheme.bodyMedium
+                  ?.copyWith(color: AppColors.textSecondary),
             ),
             const SizedBox(height: AppSpacing.lg),
             ElevatedButton.icon(
@@ -939,7 +943,10 @@ class OfflineQueueBanner extends StatelessWidget {
                       ),
                     ),
                     onPressed: () => store.toggleOfflineSimulation(false),
-                    icon: const GhstButtonIcon.glyph(GhstActionKind.refresh, size: 16),
+                    icon: const GhstButtonIcon.glyph(
+                      GhstActionKind.refresh,
+                      size: 16,
+                    ),
 
                     label: const Text(
                       'Thử kết nối lại ↗',
@@ -1056,6 +1063,8 @@ class Map3dPerspectiveWidget extends StatefulWidget {
   final List<GeoPoint> extraStopPoints;
   final List<String> extraStopLabels;
   final String? driverLabel;
+  final double driverRadarRadiusMeters;
+  final bool showDriverMetricRadius;
 
   const Map3dPerspectiveWidget({
     super.key,
@@ -1089,6 +1098,8 @@ class Map3dPerspectiveWidget extends StatefulWidget {
     this.extraStopPoints = const [],
     this.extraStopLabels = const [],
     this.driverLabel,
+    this.driverRadarRadiusMeters = 3500.0,
+    this.showDriverMetricRadius = true,
   });
 
   @override
@@ -1130,8 +1141,11 @@ class _Map3dPerspectiveWidgetState extends State<Map3dPerspectiveWidget>
   List<DriverApplicantRecord> get _effectiveFleetDrivers {
     final store = AppStateStore.instance;
     return (widget.customFleetDrivers ?? store.drivers)
-        .where((d) => d.approvalStatus == 'Đã duyệt' &&
-            store.verifiedDriverLocations.containsKey(d.id))
+        .where(
+          (d) =>
+              d.approvalStatus == 'Đã duyệt' &&
+              store.verifiedDriverLocations.containsKey(d.id),
+        )
         .toList();
   }
 
@@ -1248,12 +1262,36 @@ class _Map3dPerspectiveWidgetState extends State<Map3dPerspectiveWidget>
     setState(() {});
   }
 
+  GeoPoint? _resolveEffectiveDriverLocation() {
+    if (widget.driverLocation != null) return widget.driverLocation;
+    if (widget.mode == MapViewMode.driverRadar) {
+      return AppStateStore.instance.liveDeviceLocation ??
+          AppStateStore.instance.activeDriverLocation;
+    }
+    return null;
+  }
+
+  int _computeZoomForRadiusMeters(
+    double radiusMeters,
+    double lat, {
+    double maxRadiusPx = 112.0,
+  }) {
+    final cosLat = math.cos(lat * math.pi / 180.0).clamp(0.05, 1.0);
+    for (int z = 16; z >= 10; z--) {
+      final metersPerPixel = (156543.03392 * cosLat) / (1 << z);
+      final px = radiusMeters / math.max(0.05, metersPerPixel);
+      if (px <= maxRadiusPx) return z;
+    }
+    return 10;
+  }
+
   Future<void> _handleFocusMyRealGps(
     BuildContext context, {
     void Function(GeoPoint livePos)? onAcquiredForModal,
   }) async {
     final store = AppStateStore.instance;
-    final syncDriver = widget.mode == MapViewMode.driverRadar ||
+    final syncDriver =
+        widget.mode == MapViewMode.driverRadar ||
         widget.mode == MapViewMode.driverTurnByTurn;
     final livePos = await store.startRealTimeDeviceGpsTracking(
       syncDriverLocation: syncDriver,
@@ -1266,9 +1304,17 @@ class _Map3dPerspectiveWidgetState extends State<Map3dPerspectiveWidget>
         _panPixelOffset = Offset.zero;
         _manualYawRadians = 0.0;
         _pinchVisualScale = 1.0;
-        if (!_userAdjustedZoom && _zoomLevel < 16) {
-          _previousZoomLevel = _zoomLevel;
-          _zoomLevel = 16;
+        if (!_userAdjustedZoom) {
+          final targetZoom = widget.mode == MapViewMode.driverRadar
+              ? _computeZoomForRadiusMeters(
+                  widget.driverRadarRadiusMeters,
+                  livePos.latitude,
+                )
+              : 16;
+          if (_zoomLevel != targetZoom) {
+            _previousZoomLevel = _zoomLevel;
+            _zoomLevel = targetZoom;
+          }
         }
       });
       onAcquiredForModal?.call(livePos);
@@ -1315,13 +1361,13 @@ class _Map3dPerspectiveWidgetState extends State<Map3dPerspectiveWidget>
     final base = _resolveBaseRoute();
     final routeKey = base.length >= 2
         ? (base.length <= 7
-            ? base
-                .map(
-                  (p) =>
-                      '${p.latitude.toStringAsFixed(4)},${p.longitude.toStringAsFixed(4)}',
-                )
-                .join('->')
-            : '${base.first.latitude.toStringAsFixed(4)},${base.first.longitude.toStringAsFixed(4)}->${base.last.latitude.toStringAsFixed(4)},${base.last.longitude.toStringAsFixed(4)}')
+              ? base
+                    .map(
+                      (p) =>
+                          '${p.latitude.toStringAsFixed(4)},${p.longitude.toStringAsFixed(4)}',
+                    )
+                    .join('->')
+              : '${base.first.latitude.toStringAsFixed(4)},${base.first.longitude.toStringAsFixed(4)}->${base.last.latitude.toStringAsFixed(4)},${base.last.longitude.toStringAsFixed(4)}')
         : 'none';
     final pinKey = widget.singlePinPoint != null
         ? '${widget.singlePinPoint!.latitude.toStringAsFixed(4)},${widget.singlePinPoint!.longitude.toStringAsFixed(4)}'
@@ -1329,7 +1375,16 @@ class _Map3dPerspectiveWidgetState extends State<Map3dPerspectiveWidget>
     final focusKey = widget.focusedCenterPoint != null
         ? '${widget.focusedCenterPoint!.latitude.toStringAsFixed(4)},${widget.focusedCenterPoint!.longitude.toStringAsFixed(4)}'
         : 'nofocus';
-    return '${widget.mode.name}|$routeKey|$pinKey|$focusKey|${widget.geofenceZones.length}|${widget.extraStopPoints.length}';
+    final driverKey = widget.mode == MapViewMode.driverRadar
+        ? () {
+            final eff = _resolveEffectiveDriverLocation();
+            final posStr = eff != null
+                ? '${eff.latitude.toStringAsFixed(4)},${eff.longitude.toStringAsFixed(4)}'
+                : 'nodrv';
+            return '|$posStr|${widget.driverRadarRadiusMeters.round()}';
+          }()
+        : '';
+    return '${widget.mode.name}|$routeKey|$pinKey|$focusKey|${widget.geofenceZones.length}|${widget.extraStopPoints.length}$driverKey';
   }
 
   int _computeInitialAutoZoom({Size? viewport}) {
@@ -1339,9 +1394,18 @@ class _Map3dPerspectiveWidgetState extends State<Map3dPerspectiveWidget>
       pts.addAll(_liveOsrmRoutePoints!);
     } else if (base.length >= 2) {
       pts.addAll(base);
+    } else if (widget.mode == MapViewMode.driverRadar) {
+      final driverPt =
+          _resolveEffectiveDriverLocation() ??
+          widget.singlePinPoint ??
+          widget.focusedCenterPoint;
+      return _computeZoomForRadiusMeters(
+        widget.driverRadarRadiusMeters,
+        driverPt?.latitude ?? 10.7769,
+      );
     } else if (widget.singlePinPoint != null ||
         widget.focusedCenterPoint != null) {
-      return widget.mode == MapViewMode.driverRadar ? 15 : 16;
+      return 16;
     } else if (widget.geofenceZones.isNotEmpty) {
       for (final z in widget.geofenceZones) {
         if (z.isActive) pts.addAll(z.boundary);
@@ -1350,8 +1414,6 @@ class _Map3dPerspectiveWidgetState extends State<Map3dPerspectiveWidget>
       for (final d in _effectiveFleetDrivers) {
         pts.add(d.location);
       }
-    } else if (widget.mode == MapViewMode.driverRadar) {
-      return 15;
     }
 
     if (pts.length < 2) {
@@ -1397,11 +1459,11 @@ class _Map3dPerspectiveWidgetState extends State<Map3dPerspectiveWidget>
     }
     final key = baseRoute.length <= 7
         ? baseRoute
-            .map(
-              (p) =>
-                  '${p.latitude.toStringAsFixed(4)},${p.longitude.toStringAsFixed(4)}',
-            )
-            .join('_')
+              .map(
+                (p) =>
+                    '${p.latitude.toStringAsFixed(4)},${p.longitude.toStringAsFixed(4)}',
+              )
+              .join('_')
         : '${baseRoute.first.latitude.toStringAsFixed(4)},${baseRoute.first.longitude.toStringAsFixed(4)}_${baseRoute.last.latitude.toStringAsFixed(4)},${baseRoute.last.longitude.toStringAsFixed(4)}';
     if (key == _lastFetchedRouteKey) return;
     _lastFetchedRouteKey = key;
@@ -1567,7 +1629,10 @@ class _Map3dPerspectiveWidgetState extends State<Map3dPerspectiveWidget>
                               setModalState(() => modalIs3d = !modalIs3d);
                               setState(() => _local3dOverride = modalIs3d);
                             },
-                            icon: const GhstButtonIcon(Icons.layers_outlined, size: 15),
+                            icon: const GhstButtonIcon(
+                              Icons.layers_outlined,
+                              size: 15,
+                            ),
                             label: Text(
                               modalIs3d ? 'Chế độ 3D' : 'Chế độ 2D',
                               style: const TextStyle(
@@ -1675,8 +1740,8 @@ class _Map3dPerspectiveWidgetState extends State<Map3dPerspectiveWidget>
                                 modalLastFocalPoint = d.localFocalPoint;
                                 int nextZoom = modalZoom;
                                 if ((d.scale - 1.0).abs() > 0.04) {
-                                  final zDelta =
-                                      (math.log(d.scale) / math.ln2).round();
+                                  final zDelta = (math.log(d.scale) / math.ln2)
+                                      .round();
                                   nextZoom = (modalScaleStartZoom + zDelta)
                                       .clamp(5, 20);
                                 }
@@ -1724,8 +1789,9 @@ class _Map3dPerspectiveWidgetState extends State<Map3dPerspectiveWidget>
                                   );
                                   widget.onTapGeoPoint!(geo);
                                   setModalState(() {});
-                                  WidgetsBinding.instance
-                                      .addPostFrameCallback((_) {
+                                  WidgetsBinding.instance.addPostFrameCallback((
+                                    _,
+                                  ) {
                                     if (ctx.mounted) setModalState(() {});
                                   });
                                 }
@@ -1739,7 +1805,8 @@ class _Map3dPerspectiveWidgetState extends State<Map3dPerspectiveWidget>
                                       CustomPaint(
                                         painter: _Map3dCanvasPainter(
                                           is3dMode: modalIs3d,
-                                          progressFraction: widget.progressFraction,
+                                          progressFraction:
+                                              widget.progressFraction,
                                           driverLocation: widget.driverLocation,
                                           drawnPolygonPoints:
                                               widget.drawnPolygonPoints,
@@ -1817,8 +1884,10 @@ class _Map3dPerspectiveWidgetState extends State<Map3dPerspectiveWidget>
                                             CustomPaint(
                                               painter: _Map3dCanvasPainter(
                                                 is3dMode: modalIs3d,
-                                                progressFraction: widget.progressFraction,
-                                                driverLocation: widget.driverLocation,
+                                                progressFraction:
+                                                    widget.progressFraction,
+                                                driverLocation:
+                                                    _resolveEffectiveDriverLocation(),
                                                 drawnPolygonPoints:
                                                     widget.drawnPolygonPoints,
                                                 drawnPolygonGeoPoints: widget
@@ -1829,11 +1898,13 @@ class _Map3dPerspectiveWidgetState extends State<Map3dPerspectiveWidget>
                                                     widget.singlePinPoint,
                                                 singlePinLabel:
                                                     widget.singlePinLabel,
-                                                liveDeviceLocation: AppStateStore
-                                                    .instance
-                                                    .liveDeviceLocation,
+                                                liveDeviceLocation:
+                                                    AppStateStore
+                                                        .instance
+                                                        .liveDeviceLocation,
                                                 liveDeviceAccuracyMeters:
-                                                    AppStateStore.instance
+                                                    AppStateStore
+                                                        .instance
                                                         .liveDeviceAccuracyMeters,
                                                 nearbySearchingOrders: widget
                                                     .nearbySearchingOrders,
@@ -1844,8 +1915,8 @@ class _Map3dPerspectiveWidgetState extends State<Map3dPerspectiveWidget>
                                                 panPixelOffset: modalPan,
                                                 centerGeo: modalCenterGeo,
                                                 drawBackgroundOnly: false,
-                                                showCalloutLabels:
-                                                    !widget.isFullScreenBackground,
+                                                showCalloutLabels: !widget
+                                                    .isFullScreenBackground,
                                                 pickupLabel: widget.pickupLabel,
                                                 dropoffLabel:
                                                     widget.dropoffLabel,
@@ -1856,6 +1927,10 @@ class _Map3dPerspectiveWidgetState extends State<Map3dPerspectiveWidget>
                                                 extraStopLabels:
                                                     widget.extraStopLabels,
                                                 driverLabel: widget.driverLabel,
+                                                driverRadarRadiusMeters: widget
+                                                    .driverRadarRadiusMeters,
+                                                showDriverMetricRadius: widget
+                                                    .showDriverMetricRadius,
                                                 fleetDrivers:
                                                     _effectiveFleetDrivers,
                                               ),
@@ -1907,41 +1982,46 @@ class _Map3dPerspectiveWidgetState extends State<Map3dPerspectiveWidget>
                         children: [
                           Wrap(
                             spacing: 6,
-                            children: [
-                              ('m', 'Bản đồ', GhstActionKind.layers),
-                              ('m,traffic', 'Giao thông', GhstActionKind.route),
-                              ('y', 'Vệ tinh', GhstActionKind.gps),
-                              ('p', 'Địa hình', GhstActionKind.mapPin),
-                            ].map((item) {
-                              final selected = modalLayer == item.$1;
-                              return ChoiceChip(
-                                visualDensity: VisualDensity.compact,
-                                showCheckmark: false,
-                                avatar: GhstButtonIcon.glyph(
-                                  item.$3,
-                                  size: 13,
-                                  color: selected
-                                      ? Colors.white
-                                      : AppColors.ink,
-                                ),
-                                label: Text(
-                                  item.$2,
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w800,
-                                    color: selected
-                                        ? Colors.white
-                                        : AppColors.ink,
+                            children:
+                                [
+                                  ('m', 'Bản đồ', GhstActionKind.layers),
+                                  (
+                                    'm,traffic',
+                                    'Giao thông',
+                                    GhstActionKind.route,
                                   ),
-                                ),
-                                selected: selected,
-                                selectedColor: AppColors.violet,
-                                onSelected: (_) {
-                                  setModalState(() => modalLayer = item.$1);
-                                  setState(() => _googleLayer = item.$1);
-                                },
-                              );
-                            }).toList(),
+                                  ('y', 'Vệ tinh', GhstActionKind.gps),
+                                  ('p', 'Địa hình', GhstActionKind.mapPin),
+                                ].map((item) {
+                                  final selected = modalLayer == item.$1;
+                                  return ChoiceChip(
+                                    visualDensity: VisualDensity.compact,
+                                    showCheckmark: false,
+                                    avatar: GhstButtonIcon.glyph(
+                                      item.$3,
+                                      size: 13,
+                                      color: selected
+                                          ? Colors.white
+                                          : AppColors.ink,
+                                    ),
+                                    label: Text(
+                                      item.$2,
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w800,
+                                        color: selected
+                                            ? Colors.white
+                                            : AppColors.ink,
+                                      ),
+                                    ),
+                                    selected: selected,
+                                    selectedColor: AppColors.violet,
+                                    onSelected: (_) {
+                                      setModalState(() => modalLayer = item.$1);
+                                      setState(() => _googleLayer = item.$1);
+                                    },
+                                  );
+                                }).toList(),
                           ),
                           Wrap(
                             spacing: 8,
@@ -1985,9 +2065,8 @@ class _Map3dPerspectiveWidgetState extends State<Map3dPerspectiveWidget>
                                 ),
                                 icon: GhstButtonIcon(
                                   Icons.my_location_rounded,
-                                  color: AppStateStore
-                                          .instance
-                                          .hasRealDeviceGpsFix
+                                  color:
+                                      AppStateStore.instance.hasRealDeviceGpsFix
                                       ? AppColors.acid
                                       : Colors.white,
                                 ),
@@ -1999,8 +2078,9 @@ class _Map3dPerspectiveWidgetState extends State<Map3dPerspectiveWidget>
                                     _customCenterGeoOverride = null;
                                   });
                                   final autoZ = _computeInitialAutoZoom();
-                                  final baseCenter =
-                                      _resolveCenterGeo(effectiveRoute);
+                                  final baseCenter = _resolveCenterGeo(
+                                    effectiveRoute,
+                                  );
                                   setModalState(() {
                                     modalCenterGeo = baseCenter;
                                     modalPan = Offset.zero;
@@ -2124,6 +2204,10 @@ class _Map3dPerspectiveWidgetState extends State<Map3dPerspectiveWidget>
     if (widget.singlePinPoint != null) {
       return widget.singlePinPoint!;
     }
+    if (widget.mode == MapViewMode.driverRadar) {
+      final effDriver = _resolveEffectiveDriverLocation();
+      if (effDriver != null) return effDriver;
+    }
     if (effectiveRoute.isNotEmpty) {
       double minLat = effectiveRoute.first.latitude;
       double maxLat = effectiveRoute.first.latitude;
@@ -2239,7 +2323,8 @@ class _Map3dPerspectiveWidgetState extends State<Map3dPerspectiveWidget>
     for (var ty = minTileY; ty <= maxTileY; ty++) {
       if (ty < 0 || ty > maxTileIndex) continue;
       for (var tx = minTileX; tx <= maxTileX; tx++) {
-        final wrappedTx = ((tx % (maxTileIndex + 1)) + (maxTileIndex + 1)) %
+        final wrappedTx =
+            ((tx % (maxTileIndex + 1)) + (maxTileIndex + 1)) %
             (maxTileIndex + 1);
         final rawLeft = tx * 256.0 - topLeftWorldX;
         final rawTop = ty * 256.0 - topLeftWorldY;
@@ -2319,7 +2404,9 @@ class _Map3dPerspectiveWidgetState extends State<Map3dPerspectiveWidget>
         (zoom - backdropZoom).abs() > 2) {
       return activeStack;
     }
-    final scaleDiff = math.pow(2.0, (zoom - backdropZoom).toDouble()).toDouble();
+    final scaleDiff = math
+        .pow(2.0, (zoom - backdropZoom).toDouble())
+        .toDouble();
     final backdropPan = pan / scaleDiff;
     return Stack(
       clipBehavior: Clip.hardEdge,
@@ -2374,8 +2461,8 @@ class _Map3dPerspectiveWidgetState extends State<Map3dPerspectiveWidget>
     final baseRoute = _resolveBaseRoute();
     final effectiveRoute =
         (_liveOsrmRoutePoints != null && _liveOsrmRoutePoints!.length >= 2)
-            ? _liveOsrmRoutePoints!
-            : baseRoute;
+        ? _liveOsrmRoutePoints!
+        : baseRoute;
     final centerGeo = _resolveCenterGeo(effectiveRoute);
     final viewportHeight = MediaQuery.sizeOf(context).height;
     final devicePixelRatio = MediaQuery.devicePixelRatioOf(context);
@@ -2383,11 +2470,14 @@ class _Map3dPerspectiveWidgetState extends State<Map3dPerspectiveWidget>
         (widget.isFullScreenBackground || widget.expandToParent
                 ? (viewportHeight > 0 ? viewportHeight : widget.height)
                 : (viewportHeight > 0 && viewportHeight < 700
-                    ? widget.height
-                        .clamp(280.0, math.max(320.0, viewportHeight * 0.68))
-                    : widget.height.clamp(300.0, 840.0)))
+                      ? widget.height.clamp(
+                          280.0,
+                          math.max(320.0, viewportHeight * 0.68),
+                        )
+                      : widget.height.clamp(300.0, 840.0)))
             .toDouble();
-    final hasTopOverlay = widget.showTopBanner &&
+    final hasTopOverlay =
+        widget.showTopBanner &&
         !widget.isFullScreenBackground &&
         (widget.nextTurnInstruction.trim().isNotEmpty ||
             widget.roadName.trim().isNotEmpty);
@@ -2399,9 +2489,7 @@ class _Map3dPerspectiveWidgetState extends State<Map3dPerspectiveWidget>
             ? SystemMouseCursors.precise
             : SystemMouseCursors.grab,
         onHover: (event) {
-          if (!_effective3d ||
-              viewSize.width <= 0 ||
-              viewSize.height <= 0) {
+          if (!_effective3d || viewSize.width <= 0 || viewSize.height <= 0) {
             return;
           }
           final nx = (event.localPosition.dx / viewSize.width - 0.5) * 2.0;
@@ -2448,7 +2536,7 @@ class _Map3dPerspectiveWidgetState extends State<Map3dPerspectiveWidget>
                     painter: _Map3dCanvasPainter(
                       is3dMode: _effective3d,
                       progressFraction: widget.progressFraction,
-                      driverLocation: widget.driverLocation,
+                      driverLocation: _resolveEffectiveDriverLocation(),
                       drawnPolygonPoints: widget.drawnPolygonPoints,
                       drawnPolygonGeoPoints: widget.drawnPolygonGeoPoints,
                       geofenceZones: widget.geofenceZones,
@@ -2525,7 +2613,7 @@ class _Map3dPerspectiveWidgetState extends State<Map3dPerspectiveWidget>
                         painter: _Map3dCanvasPainter(
                           is3dMode: _effective3d,
                           progressFraction: widget.progressFraction,
-                          driverLocation: widget.driverLocation,
+                          driverLocation: _resolveEffectiveDriverLocation(),
                           drawnPolygonPoints: widget.drawnPolygonPoints,
                           drawnPolygonGeoPoints: widget.drawnPolygonGeoPoints,
                           geofenceZones: widget.geofenceZones,
@@ -2551,6 +2639,9 @@ class _Map3dPerspectiveWidgetState extends State<Map3dPerspectiveWidget>
                           extraStopPoints: widget.extraStopPoints,
                           extraStopLabels: widget.extraStopLabels,
                           driverLabel: widget.driverLabel,
+                          driverRadarRadiusMeters:
+                              widget.driverRadarRadiusMeters,
+                          showDriverMetricRadius: widget.showDriverMetricRadius,
                           fleetDrivers: _effectiveFleetDrivers,
                         ),
                       ),
@@ -2566,7 +2657,8 @@ class _Map3dPerspectiveWidgetState extends State<Map3dPerspectiveWidget>
                 );
               }
 
-              final hasTapCallback = widget.onTapGeoPoint != null ||
+              final hasTapCallback =
+                  widget.onTapGeoPoint != null ||
                   widget.onTapRelativePoint != null;
 
               return Stack(
@@ -2610,10 +2702,14 @@ class _Map3dPerspectiveWidgetState extends State<Map3dPerspectiveWidget>
                         setState(() {
                           _panPixelOffset += focalDelta;
                           if ((details.scale - 1.0).abs() > 0.015) {
-                            final continuousZoom = (_scaleStartZoom +
-                                    math.log(details.scale) / math.ln2)
-                                .clamp(5.0, 20.0);
-                            final nextZoom = continuousZoom.round().clamp(5, 20);
+                            final continuousZoom =
+                                (_scaleStartZoom +
+                                        math.log(details.scale) / math.ln2)
+                                    .clamp(5.0, 20.0);
+                            final nextZoom = continuousZoom.round().clamp(
+                              5,
+                              20,
+                            );
                             if (nextZoom != _zoomLevel) {
                               _applyZoom(
                                 nextZoom,
@@ -2636,8 +2732,7 @@ class _Map3dPerspectiveWidgetState extends State<Map3dPerspectiveWidget>
                       onTapUp: !hasTapCallback
                           ? null
                           : (details) {
-                              if (viewSize.width <= 0 ||
-                                  viewSize.height <= 0) {
+                              if (viewSize.width <= 0 || viewSize.height <= 0) {
                                 return;
                               }
                               if (widget.onTapGeoPoint != null) {
@@ -2661,296 +2756,287 @@ class _Map3dPerspectiveWidgetState extends State<Map3dPerspectiveWidget>
                       child: transformedMap,
                     ),
                   ),
-                    if (hasTopOverlay)
-                      Positioned(
-                        top: 10,
-                        left: 10,
-                        right: math.max(10.0, viewSize.width > 560 ? 72.0 : 54.0),
-                        child: Align(
-                          alignment: Alignment.topLeft,
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 540),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 7,
+                  if (hasTopOverlay)
+                    Positioned(
+                      top: 10,
+                      left: 10,
+                      right: math.max(10.0, viewSize.width > 560 ? 72.0 : 54.0),
+                      child: Align(
+                        alignment: Alignment.topLeft,
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 540),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 7,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.darkSidebar.withValues(
+                                alpha: 0.88,
                               ),
-                              decoration: BoxDecoration(
-                                color: AppColors.darkSidebar.withValues(
-                                  alpha: 0.88,
+                              border: Border.all(color: Colors.white24),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                GhstButtonIcon(
+                                  _topBannerIcon(),
+                                  color: AppColors.acid,
+                                  size: 18,
                                 ),
-                                border: Border.all(
-                                  color: Colors.white24,
-                                ),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  GhstButtonIcon(
-                                    _topBannerIcon(),
-                                    color: AppColors.acid,
-                                    size: 18,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Flexible(
-                                    child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        if (widget.nextTurnInstruction
-                                            .trim()
-                                            .isNotEmpty)
-                                          Text(
-                                            widget.nextTurnInstruction,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              color: AppColors.surface,
-                                              fontWeight: FontWeight.w700,
-                                              fontSize: 12,
-                                            ),
-                                          ),
-                                        if (widget.roadName.trim().isNotEmpty)
-                                          Text(
-                                            widget.roadName,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              color: Colors.white70,
-                                              fontSize: 10.5,
-                                            ),
-                                          ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    if (_shouldShowSpeedometer &&
-                        !widget.isFullScreenBackground)
-                      Positioned(
-                        top: 10,
-                        right: 52,
-                        child: Container(
-                          width: 44,
-                          height: 44,
-                          decoration: BoxDecoration(
-                            color: AppColors.darkSidebar,
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: AppColors.danger,
-                              width: 2.0,
-                            ),
-                          ),
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Text(
-                                widget.speedKmh.toStringAsFixed(0),
-                                style: const TextStyle(
-                                  color: AppColors.surface,
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: 13,
-                                ),
-                              ),
-                              const Text(
-                                'km/h',
-                                style: TextStyle(
-                                  color: Colors.white70,
-                                  fontSize: 8.0,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    if (!widget.isFullScreenBackground)
-                      Positioned(
-                        bottom: 10,
-                        left: 10,
-                        right: 58,
-                        child: Align(
-                          alignment: Alignment.bottomLeft,
-                          child: SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
-                                vertical: 4,
-                              ),
-                              decoration: BoxDecoration(
-                                color: AppColors.darkSidebar.withValues(
-                                  alpha: 0.88,
-                                ),
-                                border: Border.all(
-                                  color: Colors.white24,
-                                  width: 1,
-                                ),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const GhstButtonIcon(
-                                    Icons.layers_outlined,
-                                    size: 13,
-                                    color: AppColors.acid,
-                                  ),
-                                  const SizedBox(width: 4),
-                                  _buildLayerChip('m', 'Bản đồ'),
-                                  const SizedBox(width: 3),
-                                  _buildLayerChip('m,traffic', 'Giao thông'),
-                                  const SizedBox(width: 3),
-                                  _buildLayerChip('y', 'Vệ tinh'),
-                                  const SizedBox(width: 3),
-                                  _buildLayerChip('p', 'Địa hình'),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    if (!widget.isFullScreenBackground)
-                      Positioned(
-                        bottom: 10,
-                        right: 10,
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            _buildMapControlBtn(
-                              icon: Icons.fullscreen_rounded,
-                              tooltip: 'Mở rộng bản đồ toàn màn hình',
-                              onTap: () => _openPanoramic3dModal(
-                                context,
-                                effectiveRoute,
-                                centerGeo,
-                              ),
-                            ),
-                            const SizedBox(height: 5),
-                            _buildMapControlBtn(
-                              buttonKey: const ValueKey('btn_map_my_real_gps'),
-                              icon: Icons.my_location_rounded,
-                              isHighlighted:
-                                  AppStateStore.instance.hasRealDeviceGpsFix,
-                              tooltip: 'Vị trí hiện tại của tôi',
-                              onTap: () => _handleFocusMyRealGps(context),
-                            ),
-                            const SizedBox(height: 5),
-                            _buildMapControlBtn(
-                              buttonKey: const ValueKey('btn_map_zoom_in'),
-                              icon: Icons.zoom_in_rounded,
-                              tooltip: 'Phóng to bản đồ',
-                              onTap: () {
-                                setState(() {
-                                  _applyZoom(
-                                    _zoomLevel + 1,
-                                    viewSize: viewSize,
-                                  );
-                                });
-                              },
-                            ),
-                            const SizedBox(height: 5),
-                            _buildMapControlBtn(
-                              buttonKey: const ValueKey('btn_map_zoom_out'),
-                              icon: Icons.zoom_out_rounded,
-                              tooltip: 'Thu nhỏ bản đồ',
-                              onTap: () {
-                                setState(() {
-                                  _applyZoom(
-                                    _zoomLevel - 1,
-                                    viewSize: viewSize,
-                                  );
-                                });
-                              },
-                            ),
-                            const SizedBox(height: 5),
-                            _buildMapControlBtn(
-                              icon: Icons.center_focus_strong_rounded,
-                              tooltip: 'Căn giữa lộ trình / khung bản đồ',
-                              onTap: () {
-                                setState(() {
-                                  _previousZoomLevel = _zoomLevel;
-                                  _customCenterGeoOverride = null;
-                                  _panPixelOffset = Offset.zero;
-                                  _manualYawRadians = 0.0;
-                                  _pinchVisualScale = 1.0;
-                                  _userAdjustedZoom = false;
-                                  _zoomLevel = _computeInitialAutoZoom(
-                                    viewport: viewSize,
-                                  );
-                                });
-                              },
-                            ),
-                            const SizedBox(height: 5),
-                            Tooltip(
-                              message: _effective3d
-                                  ? 'Chuyển sang bản đồ 2D'
-                                  : 'Chuyển sang bản đồ 3D',
-                              child: InkWell(
-                                onTap: _handleToggle3d,
-                                child: Container(
-                                  width: 34,
-                                  height: 34,
-                                  alignment: Alignment.center,
-                                  decoration: BoxDecoration(
-                                    color: _effective3d
-                                        ? AppColors.primary
-                                        : AppColors.surface,
-                                    shape: BoxShape.circle,
-                                    boxShadow: const [
-                                      BoxShadow(
-                                        color: Colors.black26,
-                                        blurRadius: 4,
-                                      ),
-                                    ],
-                                  ),
+                                const SizedBox(width: 8),
+                                Flexible(
                                   child: Column(
-                                    mainAxisAlignment: MainAxisAlignment.center,
                                     mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
-                                      GhstButtonIcon.glyph(
-                                        GhstActionKind.layers,
-                                        size: 11,
-                                        color: _effective3d
-                                            ? Colors.white
-                                            : AppColors.primary,
-                                      ),
-                                      Text(
-                                        _effective3d ? '3D' : '2D',
-                                        style: TextStyle(
-                                          fontSize: 8.5,
-                                          height: 1.05,
-                                          fontWeight: FontWeight.w900,
-                                          color: _effective3d
-                                              ? Colors.white
-                                              : AppColors.primary,
+                                      if (widget.nextTurnInstruction
+                                          .trim()
+                                          .isNotEmpty)
+                                        Text(
+                                          widget.nextTurnInstruction,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            color: AppColors.surface,
+                                            fontWeight: FontWeight.w700,
+                                            fontSize: 12,
+                                          ),
                                         ),
-                                      ),
+                                      if (widget.roadName.trim().isNotEmpty)
+                                        Text(
+                                          widget.roadName,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            color: Colors.white70,
+                                            fontSize: 10.5,
+                                          ),
+                                        ),
                                     ],
                                   ),
                                 ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (_shouldShowSpeedometer && !widget.isFullScreenBackground)
+                    Positioned(
+                      top: 10,
+                      right: 52,
+                      child: Container(
+                        width: 44,
+                        height: 44,
+                        decoration: BoxDecoration(
+                          color: AppColors.darkSidebar,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: AppColors.danger,
+                            width: 2.0,
+                          ),
+                        ),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text(
+                              widget.speedKmh.toStringAsFixed(0),
+                              style: const TextStyle(
+                                color: AppColors.surface,
+                                fontWeight: FontWeight.w800,
+                                fontSize: 13,
+                              ),
+                            ),
+                            const Text(
+                              'km/h',
+                              style: TextStyle(
+                                color: Colors.white70,
+                                fontSize: 8.0,
                               ),
                             ),
                           ],
                         ),
                       ),
-                  ],
-                );
-              },
-            ),
+                    ),
+                  if (!widget.isFullScreenBackground)
+                    Positioned(
+                      bottom: 10,
+                      left: 10,
+                      right: 58,
+                      child: Align(
+                        alignment: Alignment.bottomLeft,
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.darkSidebar.withValues(
+                                alpha: 0.88,
+                              ),
+                              border: Border.all(
+                                color: Colors.white24,
+                                width: 1,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const GhstButtonIcon(
+                                  Icons.layers_outlined,
+                                  size: 13,
+                                  color: AppColors.acid,
+                                ),
+                                const SizedBox(width: 4),
+                                _buildLayerChip('m', 'Bản đồ'),
+                                const SizedBox(width: 3),
+                                _buildLayerChip('m,traffic', 'Giao thông'),
+                                const SizedBox(width: 3),
+                                _buildLayerChip('y', 'Vệ tinh'),
+                                const SizedBox(width: 3),
+                                _buildLayerChip('p', 'Địa hình'),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (!widget.isFullScreenBackground)
+                    Positioned(
+                      bottom: 10,
+                      right: 10,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _buildMapControlBtn(
+                            icon: Icons.fullscreen_rounded,
+                            tooltip: 'Mở rộng bản đồ toàn màn hình',
+                            onTap: () => _openPanoramic3dModal(
+                              context,
+                              effectiveRoute,
+                              centerGeo,
+                            ),
+                          ),
+                          const SizedBox(height: 5),
+                          _buildMapControlBtn(
+                            buttonKey: const ValueKey('btn_map_my_real_gps'),
+                            icon: Icons.my_location_rounded,
+                            isHighlighted:
+                                AppStateStore.instance.hasRealDeviceGpsFix,
+                            tooltip: 'Vị trí hiện tại của tôi',
+                            onTap: () => _handleFocusMyRealGps(context),
+                          ),
+                          const SizedBox(height: 5),
+                          _buildMapControlBtn(
+                            buttonKey: const ValueKey('btn_map_zoom_in'),
+                            icon: Icons.zoom_in_rounded,
+                            tooltip: 'Phóng to bản đồ',
+                            onTap: () {
+                              setState(() {
+                                _applyZoom(_zoomLevel + 1, viewSize: viewSize);
+                              });
+                            },
+                          ),
+                          const SizedBox(height: 5),
+                          _buildMapControlBtn(
+                            buttonKey: const ValueKey('btn_map_zoom_out'),
+                            icon: Icons.zoom_out_rounded,
+                            tooltip: 'Thu nhỏ bản đồ',
+                            onTap: () {
+                              setState(() {
+                                _applyZoom(_zoomLevel - 1, viewSize: viewSize);
+                              });
+                            },
+                          ),
+                          const SizedBox(height: 5),
+                          _buildMapControlBtn(
+                            icon: Icons.center_focus_strong_rounded,
+                            tooltip: 'Căn giữa lộ trình / khung bản đồ',
+                            onTap: () {
+                              setState(() {
+                                _previousZoomLevel = _zoomLevel;
+                                _customCenterGeoOverride = null;
+                                _panPixelOffset = Offset.zero;
+                                _manualYawRadians = 0.0;
+                                _pinchVisualScale = 1.0;
+                                _userAdjustedZoom = false;
+                                _zoomLevel = _computeInitialAutoZoom(
+                                  viewport: viewSize,
+                                );
+                              });
+                            },
+                          ),
+                          const SizedBox(height: 5),
+                          Tooltip(
+                            message: _effective3d
+                                ? 'Chuyển sang bản đồ 2D'
+                                : 'Chuyển sang bản đồ 3D',
+                            child: InkWell(
+                              onTap: _handleToggle3d,
+                              child: Container(
+                                width: 34,
+                                height: 34,
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: _effective3d
+                                      ? AppColors.primary
+                                      : AppColors.surface,
+                                  shape: BoxShape.circle,
+                                  boxShadow: const [
+                                    BoxShadow(
+                                      color: Colors.black26,
+                                      blurRadius: 4,
+                                    ),
+                                  ],
+                                ),
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    GhstButtonIcon.glyph(
+                                      GhstActionKind.layers,
+                                      size: 11,
+                                      color: _effective3d
+                                          ? Colors.white
+                                          : AppColors.primary,
+                                    ),
+                                    Text(
+                                      _effective3d ? '3D' : '2D',
+                                      style: TextStyle(
+                                        fontSize: 8.5,
+                                        height: 1.05,
+                                        fontWeight: FontWeight.w900,
+                                        color: _effective3d
+                                            ? Colors.white
+                                            : AppColors.primary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              );
+            },
           ),
-        );
-      }
+        ),
+      );
+    }
 
-      if (widget.expandToParent) {
+    if (widget.expandToParent) {
       return ClipRect(
         child: LayoutBuilder(
           builder: (context, constraints) {
-            final h = constraints.hasBoundedHeight &&
-                    constraints.maxHeight.isFinite
+            final h =
+                constraints.hasBoundedHeight && constraints.maxHeight.isFinite
                 ? constraints.maxHeight
                 : adaptiveHeight;
             return SizedBox(
@@ -3026,8 +3112,7 @@ class _Map3dPerspectiveWidgetState extends State<Map3dPerspectiveWidget>
     required VoidCallback onTap,
   }) {
     final scheme = Theme.of(context).colorScheme;
-    final bgColor =
-        isHighlighted ? const Color(0xFF0284C7) : scheme.surface;
+    final bgColor = isHighlighted ? const Color(0xFF0284C7) : scheme.surface;
     final fgColor = isHighlighted ? Colors.white : scheme.onSurface;
     return Tooltip(
       message: tooltip,
@@ -3044,12 +3129,7 @@ class _Map3dPerspectiveWidgetState extends State<Map3dPerspectiveWidget>
             border: Border.all(
               color: isHighlighted ? Colors.white24 : scheme.outlineVariant,
             ),
-            boxShadow: const [
-              BoxShadow(
-                color: Colors.black26,
-                blurRadius: 4,
-              ),
-            ],
+            boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 4)],
           ),
           child: icon != null
               ? GhstButtonIcon(icon, size: 16.5, color: fgColor)
@@ -3091,6 +3171,8 @@ class _Map3dCanvasPainter extends CustomPainter {
   final List<GeoPoint> extraStopPoints;
   final List<String> extraStopLabels;
   final String? driverLabel;
+  final double driverRadarRadiusMeters;
+  final bool showDriverMetricRadius;
   final List<DriverApplicantRecord> fleetDrivers;
 
   const _Map3dCanvasPainter({
@@ -3120,21 +3202,33 @@ class _Map3dCanvasPainter extends CustomPainter {
     this.extraStopPoints = const [],
     this.extraStopLabels = const [],
     this.driverLabel,
+    this.driverRadarRadiusMeters = 3500.0,
+    this.showDriverMetricRadius = true,
     required this.fleetDrivers,
   });
 
   Offset _projectSingleGeoPoint(GeoPoint pt, Size size) {
-    final centerWorldX =
-        _Map3dPerspectiveWidgetState._lonToWorldX(centerGeo.longitude, zoomLevel);
-    final centerWorldY =
-        _Map3dPerspectiveWidgetState._latToWorldY(centerGeo.latitude, zoomLevel);
-    final ptWorldX =
-        _Map3dPerspectiveWidgetState._lonToWorldX(pt.longitude, zoomLevel);
-    final ptWorldY =
-        _Map3dPerspectiveWidgetState._latToWorldY(pt.latitude, zoomLevel);
+    final centerWorldX = _Map3dPerspectiveWidgetState._lonToWorldX(
+      centerGeo.longitude,
+      zoomLevel,
+    );
+    final centerWorldY = _Map3dPerspectiveWidgetState._latToWorldY(
+      centerGeo.latitude,
+      zoomLevel,
+    );
+    final ptWorldX = _Map3dPerspectiveWidgetState._lonToWorldX(
+      pt.longitude,
+      zoomLevel,
+    );
+    final ptWorldY = _Map3dPerspectiveWidgetState._latToWorldY(
+      pt.latitude,
+      zoomLevel,
+    );
 
-    final rawX = size.width * 0.5 + (ptWorldX - centerWorldX) + panPixelOffset.dx;
-    final rawY = size.height * 0.5 + (ptWorldY - centerWorldY) + panPixelOffset.dy;
+    final rawX =
+        size.width * 0.5 + (ptWorldX - centerWorldX) + panPixelOffset.dx;
+    final rawY =
+        size.height * 0.5 + (ptWorldY - centerWorldY) + panPixelOffset.dy;
     return Offset(rawX, rawY);
   }
 
@@ -3176,10 +3270,7 @@ class _Map3dCanvasPainter extends CustomPainter {
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.0,
     );
-    tp.paint(
-      canvas,
-      Offset(badgeRect.left + 6, badgeRect.top + 3),
-    );
+    tp.paint(canvas, Offset(badgeRect.left + 6, badgeRect.top + 3));
   }
 
   void _draw3dVerticalBeaconPillar(
@@ -3381,8 +3472,7 @@ class _Map3dCanvasPainter extends CustomPainter {
         );
       }
     }
-    final radarRadius =
-        (showRadarRings ? 22.0 : 14.0) + 14.0 * animPhase;
+    final radarRadius = (showRadarRings ? 22.0 : 14.0) + 14.0 * animPhase;
     canvas.drawCircle(
       driverCenter,
       radarRadius,
@@ -3423,6 +3513,143 @@ class _Map3dCanvasPainter extends CustomPainter {
     );
   }
 
+  static String _formatMetricRadiusLabel(double meters) {
+    if (meters % 1000 == 0) {
+      return '${(meters / 1000).round()} km';
+    }
+    return '${(meters / 1000).toStringAsFixed(1).replaceAll('.', ',')} km';
+  }
+
+  void _drawDashedCircle(
+    Canvas canvas,
+    Offset center,
+    double radius,
+    Paint paint, {
+    double dashLength = 8.0,
+    double gapLength = 5.0,
+  }) {
+    if (radius <= 2.0) return;
+    final circumference = 2.0 * math.pi * radius;
+    final step = dashLength + gapLength;
+    final count = math.max(8, (circumference / step).floor());
+    final stepAngle = (2.0 * math.pi) / count;
+    final dashAngle = stepAngle * (dashLength / step);
+    final rect = Rect.fromCircle(center: center, radius: radius);
+    for (int i = 0; i < count; i++) {
+      canvas.drawArc(rect, i * stepAngle, dashAngle, false, paint);
+    }
+  }
+
+  void _drawDriverMetricRadiusZones(
+    Canvas canvas,
+    Size size,
+    GeoPoint driverGeo,
+    Offset driverCenter,
+  ) {
+    final cosLat = math
+        .cos(driverGeo.latitude * math.pi / 180.0)
+        .clamp(0.05, 1.0);
+    final metersPerPixel = (156543.03392 * cosLat) / (1 << zoomLevel);
+    final activeMeters = driverRadarRadiusMeters.clamp(500.0, 25000.0);
+    final activePx = (activeMeters / math.max(0.05, metersPerPixel)).clamp(
+      24.0,
+      1200.0,
+    );
+    final activeRect = Rect.fromCircle(center: driverCenter, radius: activePx);
+
+    canvas.drawCircle(
+      driverCenter,
+      activePx,
+      Paint()
+        ..shader = RadialGradient(
+          colors: [
+            const Color(0xFF10B981).withValues(alpha: 0.22),
+            const Color(0xFF06B6D4).withValues(alpha: 0.11),
+            const Color(0xFF06B6D4).withValues(alpha: 0.03),
+          ],
+          stops: const [0.0, 0.65, 1.0],
+        ).createShader(activeRect)
+        ..style = PaintingStyle.fill,
+    );
+
+    final sweepPx = activePx * (0.35 + 0.65 * animPhase);
+    canvas.drawCircle(
+      driverCenter,
+      sweepPx,
+      Paint()
+        ..color = const Color(0xFF34D399)
+            .withValues(alpha: 0.28 * (1.0 - animPhase * 0.65))
+        ..strokeWidth = 1.6
+        ..style = PaintingStyle.stroke,
+    );
+
+    canvas.drawCircle(
+      driverCenter,
+      activePx,
+      Paint()
+        ..color = const Color(0xFF34D399).withValues(alpha: 0.88)
+        ..strokeWidth = 2.2
+        ..style = PaintingStyle.stroke,
+    );
+
+    const ringSpecs = <(double, Color)>[
+      (1500.0, Color(0xFF10B981)),
+      (3500.0, Color(0xFF38BDF8)),
+      (5000.0, Color(0xFFF59E0B)),
+      (8000.0, Color(0xFFA78BFA)),
+    ];
+    final maxVisibleRing = math.max(size.width, size.height) * 0.95;
+    for (final spec in ringSpecs) {
+      final ringMeters = spec.$1;
+      if (ringMeters >= activeMeters - 10.0) continue;
+      final ringPx = ringMeters / math.max(0.05, metersPerPixel);
+      if (ringPx < 18.0 || ringPx > maxVisibleRing) continue;
+      _drawDashedCircle(
+        canvas,
+        driverCenter,
+        ringPx,
+        Paint()
+          ..color = spec.$2.withValues(alpha: 0.72)
+          ..strokeWidth = 1.4
+          ..style = PaintingStyle.stroke,
+      );
+      if (showCalloutLabels && (activePx - ringPx).abs() >= 24.0) {
+        final labelAnchor = Offset(
+          driverCenter.dx + ringPx * 0.7071,
+          driverCenter.dy - ringPx * 0.7071,
+        );
+        if (labelAnchor.dx >= 28 &&
+            labelAnchor.dx <= size.width - 28 &&
+            labelAnchor.dy >= 20 &&
+            labelAnchor.dy <= size.height - 20) {
+          _drawCalloutBadge(
+            canvas,
+            labelAnchor,
+            _formatMetricRadiusLabel(ringMeters),
+            spec.$2,
+            offset: Offset.zero,
+          );
+        }
+      }
+    }
+
+    if (showCalloutLabels) {
+      final badgeY = (driverCenter.dy - activePx)
+          .clamp(24.0, math.max(24.0, size.height - 24.0))
+          .toDouble();
+      final badgeX = driverCenter.dx
+          .clamp(48.0, math.max(48.0, size.width - 48.0))
+          .toDouble();
+      _drawCalloutBadge(
+        canvas,
+        Offset(badgeX, badgeY),
+        'Vùng ${_formatMetricRadiusLabel(activeMeters)}',
+        const Color(0xFF059669),
+        offset: Offset.zero,
+      );
+    }
+  }
+
   void _drawLiveDeviceGpsMarker(Canvas canvas, Size size, double pulse) {
     final livePt = liveDeviceLocation;
     if (livePt == null) return;
@@ -3436,8 +3663,9 @@ class _Map3dCanvasPainter extends CustomPainter {
 
     final accMeters = liveDeviceAccuracyMeters ?? 24.0;
     if (accMeters <= 1500.0) {
-      final cosLat =
-          math.cos(livePt.latitude * math.pi / 180.0).clamp(0.05, 1.0);
+      final cosLat = math
+          .cos(livePt.latitude * math.pi / 180.0)
+          .clamp(0.05, 1.0);
       final metersPerPixel = (156543.03392 * cosLat) / (1 << zoomLevel);
       final rawAccRadius = accMeters / math.max(0.05, metersPerPixel);
       final accRadiusPx = rawAccRadius.clamp(14.0, 96.0);
@@ -3468,11 +3696,7 @@ class _Map3dCanvasPainter extends CustomPainter {
         ..style = PaintingStyle.stroke,
     );
     canvas.drawCircle(screenPt, 8.6, Paint()..color = Colors.white);
-    canvas.drawCircle(
-      screenPt,
-      6.2,
-      Paint()..color = const Color(0xFF2563EB),
-    );
+    canvas.drawCircle(screenPt, 6.2, Paint()..color = const Color(0xFF2563EB));
     canvas.drawCircle(
       screenPt + const Offset(-1.5, -1.5),
       1.7,
@@ -3499,10 +3723,9 @@ class _Map3dCanvasPainter extends CustomPainter {
       );
 
       final gridPaint = Paint()
-        ..color = (isDarkMode
-                ? const Color(0xFF334155)
-                : const Color(0xFF94A3B8))
-            .withValues(alpha: 0.28)
+        ..color =
+            (isDarkMode ? const Color(0xFF334155) : const Color(0xFF94A3B8))
+                .withValues(alpha: 0.28)
         ..strokeWidth = 1.0;
       for (int i = 1; i <= 7; i++) {
         final y = size.height * (i / 8.0);
@@ -3522,6 +3745,14 @@ class _Map3dCanvasPainter extends CustomPainter {
     if (singlePinPoint != null) {
       final pinScreen = _projectSingleGeoPoint(singlePinPoint!, size);
       if (mode == MapViewMode.driverRadar) {
+        if (showDriverMetricRadius) {
+          _drawDriverMetricRadiusZones(
+            canvas,
+            size,
+            singlePinPoint!,
+            pinScreen,
+          );
+        }
         for (final ord in nearbySearchingOrders) {
           final ordPt = _projectSingleGeoPoint(ord.pickupLocation, size);
           _drawLocationPin(
@@ -3536,8 +3767,9 @@ class _Map3dCanvasPainter extends CustomPainter {
           canvas,
           pinScreen,
           const Offset(1.0, 0.0),
-          label: singlePinLabel ?? pickupLabel ?? 'Vị trí của bạn',
-          showRadarRings: true,
+          label:
+              singlePinLabel ?? driverLabel ?? pickupLabel ?? 'Vị trí tài xế',
+          showRadarRings: showDriverMetricRadius,
         );
       } else {
         _drawLocationPin(
@@ -3552,8 +3784,9 @@ class _Map3dCanvasPainter extends CustomPainter {
     }
 
     if (routePoints.length >= 2) {
-      final screenPts =
-          routePoints.map((pt) => _projectSingleGeoPoint(pt, size)).toList();
+      final screenPts = routePoints
+          .map((pt) => _projectSingleGeoPoint(pt, size))
+          .toList();
 
       final casingPaint = Paint()
         ..color = AppColors.routeRibbonCasing
@@ -3583,8 +3816,11 @@ class _Map3dCanvasPainter extends CustomPainter {
           final exactSeg = pulseT * totalSegments;
           final sIdx = exactSeg.floor().clamp(0, totalSegments - 1);
           final localT = (exactSeg - sIdx).clamp(0.0, 1.0);
-          final pulsePt =
-              Offset.lerp(screenPts[sIdx], screenPts[sIdx + 1], localT)!;
+          final pulsePt = Offset.lerp(
+            screenPts[sIdx],
+            screenPts[sIdx + 1],
+            localT,
+          )!;
           canvas.drawCircle(
             pulsePt,
             4.5,
@@ -3605,8 +3841,8 @@ class _Map3dCanvasPainter extends CustomPainter {
       );
       for (var i = 0; i < extraStopPoints.length; i++) {
         final stopPt = _projectSingleGeoPoint(extraStopPoints[i], size);
-        final stopText = i < extraStopLabels.length &&
-                extraStopLabels[i].trim().isNotEmpty
+        final stopText =
+            i < extraStopLabels.length && extraStopLabels[i].trim().isNotEmpty
             ? extraStopLabels[i]
             : 'Điểm #${i + 1}';
         _drawLocationPin(
@@ -3632,18 +3868,32 @@ class _Map3dCanvasPainter extends CustomPainter {
           mode != MapViewMode.customerPreview &&
           driverLocation != null) {
         final driverCenter = _projectSingleGeoPoint(driverLocation!, size);
-        final bearing = AppStateStore.instance.activeDriverBearing * math.pi / 180;
+        final bearing =
+            AppStateStore.instance.activeDriverBearing * math.pi / 180;
         final tangentDir = Offset(math.sin(bearing), -math.cos(bearing));
         _drawDriverVehicleMarker(
           canvas,
           driverCenter,
           tangentDir,
-          label: driverLabel ??
+          label:
+              driverLabel ??
               (mode == MapViewMode.driverRadar ? 'Vị trí của bạn' : 'Tài xế'),
           showRadarRings: mode == MapViewMode.driverRadar,
         );
       }
     } else if (mode == MapViewMode.driverRadar) {
+      final effDriverGeo = driverLocation ?? liveDeviceLocation;
+      if (effDriverGeo != null) {
+        final effDriverScreen = _projectSingleGeoPoint(effDriverGeo, size);
+        if (showDriverMetricRadius) {
+          _drawDriverMetricRadiusZones(
+            canvas,
+            size,
+            effDriverGeo,
+            effDriverScreen,
+          );
+        }
+      }
       for (final ord in nearbySearchingOrders) {
         final ordPt = _projectSingleGeoPoint(ord.pickupLocation, size);
         _drawLocationPin(
@@ -3654,13 +3904,13 @@ class _Map3dCanvasPainter extends CustomPainter {
           label: ord.trackingCode,
         );
       }
-      if (driverLocation != null) {
+      if (effDriverGeo != null) {
         _drawDriverVehicleMarker(
           canvas,
-          _projectSingleGeoPoint(driverLocation!, size),
+          _projectSingleGeoPoint(effDriverGeo, size),
           const Offset(1.0, 0.0),
-          label: pickupLabel ?? 'Vị trí của bạn',
-          showRadarRings: true,
+          label: driverLabel ?? pickupLabel ?? 'Vị trí tài xế',
+          showRadarRings: showDriverMetricRadius,
         );
       }
     }
@@ -3669,8 +3919,9 @@ class _Map3dCanvasPainter extends CustomPainter {
       for (var i = 0; i < fleetDrivers.length; i++) {
         final drv = fleetDrivers[i];
         final drvOffset = _projectSingleGeoPoint(drv.location, size);
-        final statusColor =
-            drv.isOnline ? AppColors.success : AppColors.textSecondary;
+        final statusColor = drv.isOnline
+            ? AppColors.success
+            : AppColors.textSecondary;
         _draw3dVerticalBeaconPillar(canvas, drvOffset, statusColor, 20.0);
         canvas.drawCircle(
           drvOffset,
@@ -3728,36 +3979,38 @@ class _Map3dCanvasPainter extends CustomPainter {
       return false;
     }
     return oldDelegate.is3dMode != is3dMode ||
-      oldDelegate.progressFraction != progressFraction ||
-      oldDelegate.driverLocation != driverLocation ||
-      oldDelegate.animPhase != animPhase ||
-      oldDelegate.mode != mode ||
-      oldDelegate.zoomLevel != zoomLevel ||
-      oldDelegate.panPixelOffset != panPixelOffset ||
-      oldDelegate.centerGeo != centerGeo ||
-      oldDelegate.singlePinPoint != singlePinPoint ||
-      oldDelegate.singlePinLabel != singlePinLabel ||
-      oldDelegate.liveDeviceLocation != liveDeviceLocation ||
-      oldDelegate.liveDeviceAccuracyMeters != liveDeviceAccuracyMeters ||
-      oldDelegate.pickupLabel != pickupLabel ||
-      oldDelegate.dropoffLabel != dropoffLabel ||
-      oldDelegate.explicitDropoffPoint != explicitDropoffPoint ||
-      oldDelegate.extraStopPoints.length != extraStopPoints.length ||
-      oldDelegate.driverLabel != driverLabel ||
-      oldDelegate.isDarkMode != isDarkMode ||
-      oldDelegate.drawBackgroundOnly != drawBackgroundOnly ||
-      oldDelegate.showCalloutLabels != showCalloutLabels ||
-      _driversChanged(oldDelegate.fleetDrivers, fleetDrivers) ||
-      _zonesChanged(oldDelegate.geofenceZones, geofenceZones) ||
-      oldDelegate.nearbySearchingOrders.length !=
-          nearbySearchingOrders.length ||
-      oldDelegate.drawnPolygonGeoPoints.length !=
-          drawnPolygonGeoPoints.length ||
-      oldDelegate.drawnPolygonPoints.length != drawnPolygonPoints.length ||
-      oldDelegate.routePoints.length != routePoints.length ||
-      (routePoints.isNotEmpty &&
-          oldDelegate.routePoints.isNotEmpty &&
-          (routePoints.first != oldDelegate.routePoints.first ||
-              routePoints.last != oldDelegate.routePoints.last));
+        oldDelegate.progressFraction != progressFraction ||
+        oldDelegate.driverLocation != driverLocation ||
+        oldDelegate.animPhase != animPhase ||
+        oldDelegate.mode != mode ||
+        oldDelegate.zoomLevel != zoomLevel ||
+        oldDelegate.panPixelOffset != panPixelOffset ||
+        oldDelegate.centerGeo != centerGeo ||
+        oldDelegate.singlePinPoint != singlePinPoint ||
+        oldDelegate.singlePinLabel != singlePinLabel ||
+        oldDelegate.liveDeviceLocation != liveDeviceLocation ||
+        oldDelegate.liveDeviceAccuracyMeters != liveDeviceAccuracyMeters ||
+        oldDelegate.pickupLabel != pickupLabel ||
+        oldDelegate.dropoffLabel != dropoffLabel ||
+        oldDelegate.explicitDropoffPoint != explicitDropoffPoint ||
+        oldDelegate.extraStopPoints.length != extraStopPoints.length ||
+        oldDelegate.driverLabel != driverLabel ||
+        oldDelegate.driverRadarRadiusMeters != driverRadarRadiusMeters ||
+        oldDelegate.showDriverMetricRadius != showDriverMetricRadius ||
+        oldDelegate.isDarkMode != isDarkMode ||
+        oldDelegate.drawBackgroundOnly != drawBackgroundOnly ||
+        oldDelegate.showCalloutLabels != showCalloutLabels ||
+        _driversChanged(oldDelegate.fleetDrivers, fleetDrivers) ||
+        _zonesChanged(oldDelegate.geofenceZones, geofenceZones) ||
+        oldDelegate.nearbySearchingOrders.length !=
+            nearbySearchingOrders.length ||
+        oldDelegate.drawnPolygonGeoPoints.length !=
+            drawnPolygonGeoPoints.length ||
+        oldDelegate.drawnPolygonPoints.length != drawnPolygonPoints.length ||
+        oldDelegate.routePoints.length != routePoints.length ||
+        (routePoints.isNotEmpty &&
+            oldDelegate.routePoints.isNotEmpty &&
+            (routePoints.first != oldDelegate.routePoints.first ||
+                routePoints.last != oldDelegate.routePoints.last));
   }
 }

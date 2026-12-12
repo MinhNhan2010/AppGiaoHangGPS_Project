@@ -1836,6 +1836,34 @@ extension AppStateAuthAndGpsOps on AppStateStore {
     _notifyStoreChanged();
   }
 
+  /// Updates both live device and active driver GPS coordinates for interactive demo testing.
+  void setDemoDriverLocation(GeoPoint point, {String? label}) {
+    if (!point.latitude.isFinite ||
+        !point.longitude.isFinite ||
+        point.latitude < -90.0 ||
+        point.latitude > 90.0 ||
+        point.longitude < -180.0 ||
+        point.longitude > 180.0) {
+      return;
+    }
+    liveDeviceLocation = point;
+    liveDeviceAccuracyMeters = 12.0;
+    lastLiveGpsFixAt = DateTime.now();
+    activeDriverLocation = point;
+    _kalmanFilter.reset();
+    _hasHardwareKalmanLock = true;
+    final activeDrv = activeDriverRecord;
+    if (activeDrv != null) {
+      activeDrv.location = point;
+    }
+    final prefix = (label != null && label.trim().isNotEmpty)
+        ? '${label.trim()} — '
+        : '';
+    liveGpsStatusMessage =
+        'Vị trí demo: $prefix(${point.latitude.toStringAsFixed(5)}, ${point.longitude.toStringAsFixed(5)})';
+    _notifyStoreChanged();
+  }
+
   /// Khởi động luồng định vị GPS phần cứng thời gian thực (Windows Geolocation / Web / Android / iOS)
   Future<GeoPoint?> startRealTimeDeviceGpsTracking({
     bool syncDriverLocation = false,

@@ -66,7 +66,7 @@ export function createCloudOrders({ env = process.env, authenticate, fetcher = f
     catch { throw new IntegrationError(502, 'Phản hồi cloud không hợp lệ.'); }
     if (!response.ok) {
       if (['PGRST202', '42P01', '42883'].includes(data.code)) throw new IntegrationError(503,
-        ['delivery_marketplace','delivery_market_operations','delivery_market_browse','delivery_market_media_reserve','delivery_market_attachment_reserve','delivery_cloud_order_otp','delivery_cloud_share_manage','delivery_cloud_logistics','delivery_cloud_admin_accounts','delivery_cloud_promo_events','delivery_cloud_notifications','delivery_cloud_preferences','delivery_cloud_ai_history','delivery_cloud_order_live','delivery_merchant_suite','delivery_driver_wallet','delivery_showcase_catalog','delivery_driver_dispatch','delivery_admin_pricing','delivery_driver_application'].includes(name)
+        ['delivery_marketplace','delivery_market_operations','delivery_market_browse','delivery_market_media_reserve','delivery_market_attachment_reserve','delivery_cloud_order_otp','delivery_cloud_share_manage','delivery_cloud_logistics','delivery_cloud_admin_accounts','delivery_cloud_promo_events','delivery_cloud_notifications','delivery_cloud_preferences','delivery_cloud_ai_history','delivery_cloud_order_live','delivery_merchant_suite','delivery_driver_wallet','delivery_showcase_catalog','delivery_driver_dispatch','delivery_admin_pricing','delivery_driver_application','delivery_driver_community','delivery_simulated_order_qr_pay'].includes(name)
           ? 'Dữ liệu mua hàng cần được cập nhật trong trang quản trị.'
           : name === 'delivery_cloud_addresses_manage'
           ? 'Chưa cài sổ địa chỉ cloud. Chạy migration 20261029_cloud_addresses.sql trên Supabase.'
@@ -244,6 +244,22 @@ export function createCloudOrders({ env = process.env, authenticate, fetcher = f
   }));
   const aiChat = createCustomerAiChatHandler({ env, fetcher, rpc });
   router.post('/ai-chat', route(aiChat));
+  const communityActions = new Set(['list', 'send', 'toggle_pin']);
+  router.post('/community/:action', route(async (req, res) => {
+    if (!communityActions.has(req.params.action) || !req.body || Array.isArray(req.body) ||
+        typeof req.body !== 'object' || Buffer.byteLength(JSON.stringify(req.body)) > 4000) {
+      throw new IntegrationError(400, 'Yêu cầu trò chuyện cộng đồng không hợp lệ.');
+    }
+    res.json(await rpc(req, 'delivery_driver_community', { p_action: req.params.action, p_payload: req.body }));
+  }));
+  const simQrActions = new Set(['status', 'confirm']);
+  router.post('/simulated-qr-pay/:action', route(async (req, res) => {
+    if (!simQrActions.has(req.params.action) || !req.body || Array.isArray(req.body) ||
+        typeof req.body !== 'object' || Buffer.byteLength(JSON.stringify(req.body)) > 4000) {
+      throw new IntegrationError(400, 'Yêu cầu QR thanh toán giả lập không hợp lệ.');
+    }
+    res.json(await rpc(req, 'delivery_simulated_order_qr_pay', { p_action: req.params.action, p_payload: req.body }));
+  }));
   router.get('/profile', route(async (req, res) => res.json(await rpc(req, 'delivery_cloud_profile', {}))));
   router.post('/profile', route(async (req, res) => res.json(await rpc(req, 'delivery_cloud_profile', { p_details: req.body }))));
   router.post('/memberships', route(async (req, res) => {

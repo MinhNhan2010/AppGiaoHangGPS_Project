@@ -24,6 +24,7 @@ import '../widgets/cloud_pricing_dialog.dart';
 import '../widgets/cloud_session_boundary.dart';
 import '../widgets/driver_cloud_wallet_panel.dart';
 import '../widgets/ghst_button_icon.dart';
+import '../widgets/ghst_community_and_order_chat_bubble.dart';
 import '../widgets/market_commercial_sheets.dart';
 import '../widgets/motion_3d_effects.dart';
 import '../widgets/theme_mode_toggle.dart';
@@ -1524,16 +1525,27 @@ class _AdminPortalScreenState extends State<AdminPortalScreen>
         if (wide) {
           return Scaffold(
             body: SafeArea(
-              child: Row(
+              child: Stack(
+                fit: StackFit.expand,
                 children: [
-                  _buildDesktopSidebar(),
-                  Expanded(
-                    child: Column(
-                      children: [
-                        _buildDesktopTopBar(),
-                        Expanded(child: animatedBody),
-                      ],
-                    ),
+                  Row(
+                    children: [
+                      _buildDesktopSidebar(),
+                      Expanded(
+                        child: Column(
+                          children: [
+                            _buildDesktopTopBar(),
+                            Expanded(child: animatedBody),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  GhstDualChatFloatingBubble(
+                    key: ValueKey('admin-dual-chat:${_service.identityScope}'),
+                    session: _session,
+                    isOperatorOverride: true,
+                    initialTabIndex: 1,
                   ),
                 ],
               ),
@@ -1543,164 +1555,179 @@ class _AdminPortalScreenState extends State<AdminPortalScreen>
 
         return Scaffold(
           body: SafeArea(
-            child: Column(
+            child: Stack(
+              fit: StackFit.expand,
               children: [
-                _buildDarkTopBanner(
-                  subtitle: _service.email,
-                  actions: [
-                    ListenableBuilder(
-                      listenable: PushNotificationService.instance,
-                      builder: (context, _) {
-                        final unread =
-                            PushNotificationService.instance.unreadCount;
-                        return IconButton(
-                          visualDensity: VisualDensity.compact,
-                          tooltip: 'Trung tâm thông báo',
-                          onPressed: () => openCloudNotificationCenter(
-                            context,
-                            _session,
-                            operator: true,
-                            onOpenShippingOrder: (_) {
-                              Navigator.of(context).maybePop();
-                              setState(() => _tab = 2);
-                            },
-                            onOpenProfile: () {
-                              Navigator.of(context).maybePop();
-                              setState(() => _tab = 1);
-                            },
-                          ),
-                          icon: Badge.count(
-                            count: unread,
-                            isLabelVisible: unread > 0,
-                            child: GhstAiIcon(
-                              style: Icon3dStyle.notificationBell,
-                              size: 20,
-                              circular: true,
-                              selected: unread > 0,
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      tooltip: 'Bảng giá cước',
-                      onPressed: _openPricing,
-                      icon: const GhstAiIcon(
-                        style: Icon3dStyle.walletVault,
-                        size: 20,
-                        circular: true,
-                      ),
-                    ),
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      tooltip: 'Nhật ký điều hành',
-                      onPressed: _openAudit,
-                      icon: const GhstAiIcon(
-                        style: Icon3dStyle.orderReceipt,
-                        size: 20,
-                        circular: true,
-                      ),
-                    ),
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      tooltip: 'Đăng xuất',
-                      onPressed: _signOut,
-                      icon: const GhstButtonIcon.glyph(
-                        GhstActionKind.logout,
-                        size: 18,
-                        color: Colors.white,
-                      ),
-                    ),
-                  ],
-                ),
-                if (widget.onSwitchToUserMode != null)
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 6,
-                    ),
-                    decoration: const BoxDecoration(
-                      color: AdminStudioColors.shellElevated,
-                      border: Border(
-                        bottom: BorderSide(color: AdminStudioColors.shellLine),
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        const GhstAiIcon(
-                          style: Icon3dStyle.adminShieldOps,
-                          size: 17,
-                          circular: true,
-                          selected: true,
-                        ),
-                        const SizedBox(width: 6),
-                        const Expanded(
-                          child: Text(
-                            'VAI TRÒ: QUẢN TRỊ VIÊN',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: AdminStudioColors.mutedOnDark,
-                              fontSize: 10.5,
-                              fontFamily: 'monospace',
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Semantics(
-                          button: true,
-                          label: 'Giao diện Khách hàng',
-                          excludeSemantics: true,
-                          child: Motion3dInteractiveSurface(
-                            borderRadius: const BorderRadius.all(
-                              Radius.circular(999),
-                            ),
-                            maxTilt: 0.055,
-                            pressScale: 0.96,
-                            hoverLift: -1.0,
-                            child: InkWell(
-                              key: const ValueKey('admin-switch-user-mode'),
-                              borderRadius: BorderRadius.circular(999),
-                              onTap: widget.onSwitchToUserMode,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 11,
-                                  vertical: 5,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: AdminStudioColors.acid,
-                                  borderRadius: BorderRadius.circular(999),
-                                ),
-                                child: const Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    GhstAiIcon(
-                                      style: Icon3dStyle.scooterExpress,
-                                      size: 16,
-                                      circular: true,
-                                    ),
-                                    SizedBox(width: 5),
-                                    Text(
-                                      'Giao diện Khách hàng',
-                                      style: TextStyle(
-                                        color: AdminStudioColors.ink,
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w800,
-                                      ),
-                                    ),
-                                  ],
+                Column(
+                  children: [
+                    _buildDarkTopBanner(
+                      subtitle: _service.email,
+                      actions: [
+                        ListenableBuilder(
+                          listenable: PushNotificationService.instance,
+                          builder: (context, _) {
+                            final unread =
+                                PushNotificationService.instance.unreadCount;
+                            return IconButton(
+                              visualDensity: VisualDensity.compact,
+                              tooltip: 'Trung tâm thông báo',
+                              onPressed: () => openCloudNotificationCenter(
+                                context,
+                                _session,
+                                operator: true,
+                                onOpenShippingOrder: (_) {
+                                  Navigator.of(context).maybePop();
+                                  setState(() => _tab = 2);
+                                },
+                                onOpenProfile: () {
+                                  Navigator.of(context).maybePop();
+                                  setState(() => _tab = 1);
+                                },
+                              ),
+                              icon: Badge.count(
+                                count: unread,
+                                isLabelVisible: unread > 0,
+                                child: GhstAiIcon(
+                                  style: Icon3dStyle.notificationBell,
+                                  size: 20,
+                                  circular: true,
+                                  selected: unread > 0,
                                 ),
                               ),
-                            ),
+                            );
+                          },
+                        ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          tooltip: 'Bảng giá cước',
+                          onPressed: _openPricing,
+                          icon: const GhstAiIcon(
+                            style: Icon3dStyle.walletVault,
+                            size: 20,
+                            circular: true,
+                          ),
+                        ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          tooltip: 'Nhật ký điều hành',
+                          onPressed: _openAudit,
+                          icon: const GhstAiIcon(
+                            style: Icon3dStyle.orderReceipt,
+                            size: 20,
+                            circular: true,
+                          ),
+                        ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          tooltip: 'Đăng xuất',
+                          onPressed: _signOut,
+                          icon: const GhstButtonIcon.glyph(
+                            GhstActionKind.logout,
+                            size: 18,
+                            color: Colors.white,
                           ),
                         ),
                       ],
                     ),
+                    if (widget.onSwitchToUserMode != null)
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        decoration: const BoxDecoration(
+                          color: AdminStudioColors.shellElevated,
+                          border: Border(
+                            bottom: BorderSide(
+                              color: AdminStudioColors.shellLine,
+                            ),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            const GhstAiIcon(
+                              style: Icon3dStyle.adminShieldOps,
+                              size: 17,
+                              circular: true,
+                              selected: true,
+                            ),
+                            const SizedBox(width: 6),
+                            const Expanded(
+                              child: Text(
+                                'VAI TRÒ: QUẢN TRỊ VIÊN',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: AdminStudioColors.mutedOnDark,
+                                  fontSize: 10.5,
+                                  fontFamily: 'monospace',
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Semantics(
+                              button: true,
+                              label: 'Giao diện Khách hàng',
+                              excludeSemantics: true,
+                              child: Motion3dInteractiveSurface(
+                                borderRadius: const BorderRadius.all(
+                                  Radius.circular(999),
+                                ),
+                                maxTilt: 0.055,
+                                pressScale: 0.96,
+                                hoverLift: -1.0,
+                                child: InkWell(
+                                  key: const ValueKey('admin-switch-user-mode'),
+                                  borderRadius: BorderRadius.circular(999),
+                                  onTap: widget.onSwitchToUserMode,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 11,
+                                      vertical: 5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: AdminStudioColors.acid,
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: const Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        GhstAiIcon(
+                                          style: Icon3dStyle.scooterExpress,
+                                          size: 16,
+                                          circular: true,
+                                        ),
+                                        SizedBox(width: 5),
+                                        Text(
+                                          'Giao diện Khách hàng',
+                                          style: TextStyle(
+                                            color: AdminStudioColors.ink,
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    Expanded(child: animatedBody),
+                  ],
+                ),
+                GhstDualChatFloatingBubble(
+                  key: ValueKey(
+                    'admin-dual-chat-mobile:${_service.identityScope}',
                   ),
-                Expanded(child: animatedBody),
+                  session: _session,
+                  isOperatorOverride: true,
+                  initialTabIndex: 1,
+                ),
               ],
             ),
           ),
@@ -2960,7 +2987,9 @@ class _AdminFinancePromoPanelState extends State<_AdminFinancePromoPanel> {
   @override
   void initState() {
     super.initState();
-    if (GhstFeatures.commerceEnabled) _loadPromoStatus();
+    if (GhstFeatures.commerceEnabled || GhstFeatures.promoHubEnabled) {
+      _loadPromoStatus();
+    }
   }
 
   Future<void> _loadPromoStatus() async {
@@ -3009,20 +3038,84 @@ class _AdminFinancePromoPanelState extends State<_AdminFinancePromoPanel> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    if (!GhstFeatures.commerceEnabled) {
-      return AdminDriverWalletRequestsSection(
-        session: widget.session,
-        lease: widget.lease,
-      );
-    }
-    final p = AdminStudioPalette.of(context);
+  Widget _buildPromoControlStrip(AdminStudioPalette p) {
     final enabled = _promoSettings?['enabled'] != false;
     final spins = (_promoSummary?['total_spins'] as num? ?? 0).toInt();
     final boxes = (_promoSummary?['total_boxes_opened'] as num? ?? 0).toInt();
     final personalVouchers =
         (_promoSummary?['personal_vouchers_active'] as num? ?? 0).toInt();
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: enabled ? p.acidSoft : p.paperWarm,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: enabled ? p.acidInk.withValues(alpha: 0.35) : p.line,
+        ),
+      ),
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 12,
+        runSpacing: 6,
+        children: [
+          Text(
+            'Sự kiện Vòng xoay & Hộp mù: ${enabled ? 'ĐANG MỞ' : 'TẠM TẮT'} · Quay: $spins · Hộp mù: $boxes · Voucher cá nhân: $personalVouchers',
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w800,
+              color: p.ink,
+            ),
+          ),
+          OutlinedButton.icon(
+            onPressed: _busy ? null : () => _togglePromoEnabled(!enabled),
+            icon: GhstButtonIcon.glyph(
+              enabled ? GhstActionKind.pause : GhstActionKind.play,
+              size: 16,
+            ),
+            label: Text(enabled ? 'Tạm dừng sự kiện' : 'Mở lại sự kiện'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = AdminStudioPalette.of(context);
+    if (!GhstFeatures.commerceEnabled) {
+      if (GhstFeatures.promoHubEnabled && _promoSettings != null) {
+        return Column(
+          children: [
+            Container(
+              key: const ValueKey('admin-delivery-promo-strip'),
+              width: double.infinity,
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+              decoration: BoxDecoration(
+                color: p.surface,
+                border: Border(bottom: BorderSide(color: p.line)),
+              ),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1080),
+                  child: _buildPromoControlStrip(p),
+                ),
+              ),
+            ),
+            Expanded(
+              child: AdminDriverWalletRequestsSection(
+                session: widget.session,
+                lease: widget.lease,
+              ),
+            ),
+          ],
+        );
+      }
+      return AdminDriverWalletRequestsSection(
+        session: widget.session,
+        lease: widget.lease,
+      );
+    }
 
     return Column(
       children: [
@@ -3069,51 +3162,7 @@ class _AdminFinancePromoPanelState extends State<_AdminFinancePromoPanel> {
                   ),
                   if (_promoSettings != null) ...[
                     const SizedBox(height: 10),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 8,
-                      ),
-                      decoration: BoxDecoration(
-                        color: enabled ? p.acidSoft : p.paperWarm,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                          color: enabled
-                              ? p.acidInk.withValues(alpha: 0.35)
-                              : p.line,
-                        ),
-                      ),
-                      child: Wrap(
-                        alignment: WrapAlignment.spaceBetween,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        spacing: 12,
-                        runSpacing: 6,
-                        children: [
-                          Text(
-                            'Sự kiện Vòng xoay & Hộp mù: ${enabled ? 'ĐANG MỞ' : 'TẠM TẮT'} · Quay: $spins · Hộp mù: $boxes · Voucher cá nhân: $personalVouchers',
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w800,
-                              color: p.ink,
-                            ),
-                          ),
-                          OutlinedButton.icon(
-                            onPressed: _busy
-                                ? null
-                                : () => _togglePromoEnabled(!enabled),
-                            icon: GhstButtonIcon.glyph(
-                              enabled
-                                  ? GhstActionKind.pause
-                                  : GhstActionKind.play,
-                              size: 16,
-                            ),
-                            label: Text(
-                              enabled ? 'Tạm dừng sự kiện' : 'Mở lại sự kiện',
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
+                    _buildPromoControlStrip(p),
                   ],
                   const SizedBox(height: 10),
                   SegmentedButton<bool>(

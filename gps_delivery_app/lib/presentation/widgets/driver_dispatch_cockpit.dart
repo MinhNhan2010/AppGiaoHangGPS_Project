@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/config/env_config.dart';
+import '../../core/gps/nearest_driver_dispatch_engine.dart';
 import '../../core/integrations/cloud_session_lease.dart';
 import '../../core/integrations/delivery_weather_service.dart';
 import '../../core/network/public_json_api.dart';
@@ -733,6 +734,66 @@ class _DriverIncomingOfferDialogState extends State<DriverIncomingOfferDialog> {
                 icon: GhstActionKind.mapPin,
                 label: 'Khu vực giao hàng',
                 value: '${offer['dropoff_area'] ?? 'Điểm nhận'}',
+              ),
+              const SizedBox(height: 10),
+              Builder(
+                builder: (context) {
+                  final fin = analyzeDriverOrderFinancials(offer);
+                  return Container(
+                    key: const ValueKey('driver-offer-financial-breakdown'),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: scheme.surfaceContainerLow,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: scheme.outlineVariant),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          fin.freightMode.label,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Wrap(
+                          spacing: 12,
+                          runSpacing: 4,
+                          children: [
+                            Text(
+                              'Thu tại lấy [A]: ${_formatVnd(fin.collectAtPickupVnd)}',
+                              style: const TextStyle(fontSize: 11.5),
+                            ),
+                            Text(
+                              'Thu tại giao [B]: ${_formatVnd(fin.collectAtDropoffVnd)}',
+                              style: const TextStyle(fontSize: 11.5),
+                            ),
+                            Text(
+                              'Đối soát Ví TX: ${fin.walletSettlementDeltaVnd >= 0 ? '+' : '-'}${_formatVnd(fin.walletSettlementDeltaVnd.abs())}',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: fin.walletSettlementDeltaVnd >= 0
+                                    ? const Color(0xFF047857)
+                                    : const Color(0xFFB45309),
+                              ),
+                            ),
+                            if (offer['match_score'] != null)
+                              Text(
+                                'Điểm ưu tiên gần: ${offer['match_score']}',
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  );
+                },
               ),
               const SizedBox(height: 10),
               Wrap(

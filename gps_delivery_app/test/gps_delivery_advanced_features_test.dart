@@ -3,10 +3,12 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:gps_delivery_app/core/config/feature_flags.dart';
 import 'package:gps_delivery_app/core/gps/delivery_live_telemetry.dart';
 import 'package:gps_delivery_app/core/gps/driver_multi_trip_planner.dart';
 import 'package:gps_delivery_app/core/integrations/cloud_account_session.dart';
 import 'package:gps_delivery_app/core/integrations/cloud_orders_service.dart';
+import 'package:gps_delivery_app/core/integrations/delivery_api_client.dart';
 import 'package:gps_delivery_app/core/integrations/delivery_weather_service.dart';
 import 'package:gps_delivery_app/core/network/public_json_api.dart';
 import 'package:gps_delivery_app/core/theme/app_theme.dart';
@@ -15,7 +17,9 @@ import 'package:gps_delivery_app/domain/entities/geo_point.dart';
 import 'package:gps_delivery_app/presentation/customer/ghst_home_screen.dart';
 import 'package:gps_delivery_app/presentation/screens/cloud_order_details_screen.dart';
 import 'package:gps_delivery_app/presentation/screens/cloud_orders_screen.dart';
+import 'package:gps_delivery_app/presentation/screens/cloud_promo_events_screen.dart';
 import 'package:gps_delivery_app/presentation/widgets/admin_fleet_radar_panel.dart';
+import 'package:gps_delivery_app/presentation/widgets/cloud_order_form.dart';
 import 'package:gps_delivery_app/presentation/widgets/cloud_session_boundary.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -144,6 +148,51 @@ class _AdvancedFeatureFixture extends CloudOrdersService {
     }
     if (path == 'pricing') {
       return {'rules': const [], 'version': 1};
+    }
+    if (path == 'promo-events/status') {
+      return {
+        'enabled': true,
+        'server_date': '2026-11-25',
+        'coin_balance': 2000,
+        'settings': {
+          'enabled': true,
+          'spin_ticket_coin_cost': 100,
+          'box_ticket_coin_cost': 150,
+          'voucher_20k_coin_cost': 200,
+          'voucher_40k_coin_cost': 350,
+          'version': 1,
+        },
+        'wallet': {
+          'spin_tickets': 1,
+          'blind_box_tickets': 1,
+          'checkin_streak': 2,
+          'checked_in_today': false,
+          'opened_boxes': const <String, dynamic>{},
+          'total_spins': 0,
+          'total_boxes_opened': 0,
+        },
+        'checkin_schedule': [
+          {'day': 1, 'coins': 50, 'spin_tickets': 1, 'box_tickets': 0},
+        ],
+        'missions': const [],
+        'exchange_catalog': const [],
+        'wheel_segments': [
+          {'index': 0, 'label': '+50 Xu', 'rarity': 'Common'},
+          {'index': 1, 'label': '+100 Xu', 'rarity': 'Rare'},
+        ],
+        'vouchers': const [],
+        'flash_sales': [
+          {
+            'product_name': 'Trà sữa ẩn',
+            'shop_name': 'Shop ẩn',
+            'sale_price': 10000,
+            'original_price': 25000,
+            'sold_stock': 1,
+            'allocated_stock': 5,
+          },
+        ],
+        'history': const [],
+      };
     }
     return {};
   }
@@ -470,6 +519,29 @@ void main() {
       expect(metrics.revenueByVehicle['truck'], 150000);
       expect(metrics.staleSearchingIds, {'c3'});
     });
+
+    test('resolveCustomerLoyaltyTier resolves member, silver, gold & diamond thresholds', () {
+      final m = resolveCustomerLoyaltyTier(0);
+      expect(m.id, 'member');
+      expect(m.label, 'Thành viên Mới');
+      expect(m.nextTierLabel, 'Hạng Bạc');
+      expect(m.ordersToNextTier, 3);
+
+      final s = resolveCustomerLoyaltyTier(5);
+      expect(s.id, 'silver');
+      expect(s.nextTierLabel, 'Hạng Vàng');
+      expect(s.ordersToNextTier, 5);
+
+      final g = resolveCustomerLoyaltyTier(15);
+      expect(g.id, 'gold');
+      expect(g.nextTierLabel, 'Hạng Kim Cương');
+      expect(g.ordersToNextTier, 10);
+
+      final d = resolveCustomerLoyaltyTier(30);
+      expect(d.id, 'diamond');
+      expect(d.nextTierLabel, isNull);
+      expect(d.progress, 1.0);
+    });
   });
 
   group('Widget integration: Telemetry, Customer Insights, Multi-Trip & Radar SLA', () {
@@ -604,6 +676,14 @@ void main() {
 
           expect(
             find.byKey(const ValueKey('home-delivery-insights-card')),
+            findsOneWidget,
+          );
+          expect(
+            find.byKey(const ValueKey('home-loyalty-tier-strip')),
+            findsOneWidget,
+          );
+          expect(
+            find.byKey(const ValueKey('home-promo-tab-1')),
             findsOneWidget,
           );
           expect(
@@ -800,6 +880,60 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('GH-STALE'), findsOneWidget);
         expect(find.text('GH-EV-DONE'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'CloudOrderForm opens Delivery Promo Hub without Flash Sale in focus mode',
+      (tester) async {
+        tester.view.physicalSize = const Size(1200, 1800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        expect(GhstFeatures.commerceEnabled, isFalse);
+        final api = _AdvancedFeatureFixture(actorId: 'user-1');
+        final session = CloudAccountSession(service: api);
+        addTearDown(() async {
+          session.dispose();
+          await api.close();
+        });
+        await session.refresh();
+        final ocrApi = DeliveryApiClient(
+          client: MockClient((_) async => http.Response('{}', 200)),
+        );
+        final weather = _fakeWeatherService();
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: CloudOrderForm(
+              service: api,
+              session: session,
+              merchants: const [],
+              ocrApi: ocrApi,
+              weatherService: weather,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final shortcut = find.byKey(
+          const ValueKey('order-form-open-promo-hub'),
+        );
+        await tester.ensureVisible(shortcut);
+        await tester.pumpAndSettle();
+        expect(shortcut, findsOneWidget);
+
+        await tester.tap(shortcut);
+        await tester.pumpAndSettle();
+
+        expect(find.byType(CloudPromoEventsScreen), findsOneWidget);
+        expect(find.text('Điểm danh & Nhiệm vụ'), findsOneWidget);
+        expect(find.text('Khung giờ Flash Sale đang mở'), findsNothing);
         expect(tester.takeException(), isNull);
       },
     );
